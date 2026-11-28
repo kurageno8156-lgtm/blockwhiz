@@ -215,3 +215,55 @@
 | JWT鍵紛失 | 既存トークンが検証不可（全ユーザー再ログイン必要） | 新しい鍵ペアを生成し`AUTH_JWT_PRIVATE_KEY_PEM`/`PUBLIC_KEY_PEM`を更新。`AUTH_JWT_KID`を変更。旧公開鍵を`AUTH_JWT_PREVIOUS_PUBLIC_KEY_PEM`に設定して移行期間を確保 |
 | Google OAuth障害 | Googleログイン不可（email/password・ローカルは影響なし） | Google側の復旧を待つ。`audit_logs`で`oauth_token_exchange_failed`を確認 |
 | データ破損 | DB読み書きエラー | 最新バックアップから復元（上記手順）。`audit_logs`で破損前の最終正常時刻を特定 |
+
+## 9. レガシー `app_payload.zip` 経路と `auth-server.json` 差し替え手順
+
+### 9.1 `installer/Build-Release.ps1` の入力・処理・同梱結果
+
+`Build-Release.ps1` は Windows レガシーインストーラー（`CraftMate_Setup.exe` + `app_payload.zip`）を生成する。実フルビルドを行わずに確認できる範囲は以下。
+
+**必須入力ファイル**（スクリプト冒頭で検査）:
+- `node.exe`（プロジェクトルート。CIでは `setup-node` のものをコピー。ローカルでは Node.js 22.x の `node.exe` を一時的に配置）
+- `Launcher.cs`, `installer/Updater.cs`, `installer/ScreenViewer.cs`, `installer/app.manifest`
+- `public/app.ico`
+- `package.json`（`version` をリリースバージョンとして使用）
+- `dist/`, `public/`, `node_modules/`（`npm run build` 前提）
+- ルート同梱ファイル: `CraftMate.exe`, `Launcher.exe`, `node.exe`, `.env.example`, `auth-server.json`, `package.json`, `package-lock.json`, `README.md`（存在するもののみ）
+
+**主な処理**:
+1. `npm run build` で TypeScript を `dist/` に出力
+2. .NET `csc.exe` で `CraftMate_Updater.exe` / `Launcher.exe` / `CraftMate_ScreenViewer.exe` / `Uninstall.exe` / `CraftMate_Setup.exe` を生成
+3. `Setup.cs` の `CurrentVersion` と `DownloadUrl` を `package.json` のバージョンへ更新
+4. `app_payload.zip` を作成: `dist/`, `public/`, `node_modules/` を再帰追加し、上記ルートファイルと `Uninstall.exe` / `CraftMate_Updater.exe` / `CraftMate_ScreenViewer.exe` を追加
+5. `.env` または `.appdata/` がZIPに含まれる場合は失敗させる
+6. 任意で `CRAFTMATE_PFX_PATH`/`CRAFTMATE_PFX_PASSWORD`（または `CRAFTMATE_PFX_BASE64`）があれば Authenticode 署名
+7. `CraftMate_Setup.zip`（Setup.exe単体ZIP）を生成
+
+**同梱結果の検証方法（フルビルド後）**:
+```powershell
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead('path\to\app_payload.zip')
+$zip.Entries | Where-Object { $_.FullName -match 'auth-server\.json|oauth-clients\.json|^\.env$|dist/server/cloudAuth\.js' } |
+  ForEach-Object { $_.FullName }
+$zip.Dispose()
+```
+期待値: `auth-server.json` と `dist/server/cloudAuth.js` が存在し、`oauth-clients.json` と `.env` は存在しない。`auth-server.json` を展開して `authUrl` が公開 `https://` URLであることを確認する。
+
+### 9.2 `auth-server.json` の実URL設定箇所
+
+- **唯一の設定箇所**: リポジトリ直下 `auth-server.json`（`{"authUrl":"https://..."}`）
+- `auth-server.example.json` はテンプレートであり、ビルド対象ではない
+- `CRAFTMATE_AUTH_URL` はユーザー側の任意上書き用であり、リリース成果物へは設定しない
+- `auth-server.json` には公開URLのみを入れ、Client Secret・JWT鍵・DB接続情報は絶対に入れない
+
+### 9.3 リリース時の差し替え手順
+
+1. auth-server の公開ドメインとHTTPSが確定していることを確認する
+2. リポジトリ直下 `auth-server.json` を `{"authUrl":"https://auth.example.com"}` 形式で実URLに更新する（末尾スラッシュは不要。実URL・秘密情報はこの文書には記載しない）
+3. 成果物を再ビルドする
+   - Electron/ポータブル系: Node.js 22.x で `./build-release.sh <version> win32 x64` → `cd electron && npm run dist -- --win nsis portable`
+   - レガシー `app_payload.zip`: Node.js 22.x をPATHに通し、プロジェクトルートに `node.exe` を配置した状態で `installer/Build-Release.ps1 -OutputDirectory <出力先>`
+4. 各成果物に `auth-server.json` が含まれ、`authUrl` が実URLであることを検証する（上記7-Zip / ZipFile / `tar -tzf` 手順）
+5. 空URLへ戻すかどうかを決める
+   - **ローカル成果物のみ先行配布**: ビルド後に `auth-server.json` を `{"authUrl":""}` へ戻してコミット対象を汚さない
+   - **CI/タグビルドで配布**: `auth-server.json` は公開情報なので、確定URLをコミットに含めるか、CIで公開URLを生成する仕組みを別途用意する。プレースホルダのままタグを切るとクラウドログインは無効になる
