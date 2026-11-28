@@ -515,7 +515,9 @@ jobs:
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
           pkill -f 'BlockWhiz-1.8.0-linux-x64.AppImage' 2>/dev/null || true
+          pkill -f 'craftmate-desktop' 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          sleep 1
           echo "APPIMAGE X64: PASS"
 
       - name: Dump AppImage log on failure (x64)
@@ -607,7 +609,9 @@ jobs:
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci05","password":"TestPass123!"}' | jq -e '.success == true'
           pkill -f 'BlockWhiz-1.8.0-linux-arm64.AppImage' 2>/dev/null || true
+          pkill -f 'craftmate-desktop' 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          sleep 1
           echo "APPIMAGE ARM64: PASS"
 
       - name: Dump AppImage log on failure (arm64)
