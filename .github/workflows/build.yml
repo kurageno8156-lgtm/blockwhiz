@@ -502,7 +502,9 @@ jobs:
           set -e
           cd artifacts/lx64/electron/dist-installer
           chmod +x BlockWhiz-1.8.0-linux-x64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-x64.AppImage > /tmp/bw-appimage.log 2>&1 &
+          # CIコンテナでは unprivileged userns が無効で setuid sandbox が使えないため
+          # 検証時のみ --no-sandbox を付与（実機デスクトップでは userns sandbox が使われる）
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-x64.AppImage --no-sandbox > /tmp/bw-appimage.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
           curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "x64"'
@@ -529,7 +531,7 @@ jobs:
           BIN=$(find /opt /usr -name 'BlockWhiz' -type f 2>/dev/null | head -1)
           [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -i blockwhiz; exit 1; }
           echo "Installed binary: $BIN"
-          xvfb-run -a "$BIN" > /tmp/bw-deb.log 2>&1 &
+          xvfb-run -a "$BIN" --no-sandbox > /tmp/bw-deb.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
           curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
@@ -539,6 +541,10 @@ jobs:
           pkill -f "$BIN" 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
           echo "DEB X64: PASS"
+
+      - name: Dump deb log on failure (x64)
+        if: failure()
+        run: tail -120 /tmp/bw-deb.log || true
 
   verify-linux-arm64:
     runs-on: ubuntu-24.04-arm
@@ -583,7 +589,7 @@ jobs:
           set -e
           cd artifacts/larm64/electron/dist-installer
           chmod +x BlockWhiz-1.8.0-linux-arm64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-arm64.AppImage > /tmp/bw-appimage-arm64.log 2>&1 &
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-arm64.AppImage --no-sandbox > /tmp/bw-appimage-arm64.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
           curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "arm64"'
