@@ -115,7 +115,8 @@ jobs:
       # Linux 向け prebuilt の取得 + 必要時ソースビルド（build-essential/python3 は ubuntu-latest に同梱）
       # craftmate-payload/ にステージングされる（Electron の extraResources が参照）
       - name: Build portable tarball (linux/x64)
-        run: bash build-release.sh ${{ inputs.version || '1.7.0' }} linux x64
+        # バージョンは package.json を正とする（inputs.version のハードコードを避ける）
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" linux x64
 
       # Electron デスクトップラッパー（AppImage + deb）
       # payload/dist/index.js を ELECTRON_RUN_AS_NODE で spawn し、
@@ -124,9 +125,11 @@ jobs:
         working-directory: electron
         run: |
           npm install --no-audit --no-fund
+          # ${arch} マクロは AppImage で x86_64 / deb で amd64 に展開されるため、
+          # リリース命名規則（linux-x64）に合わせて arch を明示指定する
           npx electron-builder --linux AppImage deb --x64 \
-            -c.appImage.artifactName="CraftMate-linux-x64.AppImage" \
-            -c.deb.artifactName="CraftMate-linux-x64.deb"
+            -c.appImage.artifactName='BlockWhiz-${version}-linux-x64.AppImage' \
+            -c.deb.artifactName='BlockWhiz-${version}-linux-x64.deb'
 
       # アプリ内アップデートの SHA256 検証用チェックサムを生成する
       - name: Generate SHA256 checksums (x64)
@@ -141,8 +144,7 @@ jobs:
         with:
           name: craftmate-linux-x64
           path: |
-            craftmate-linux-x64.tar.gz
-            craftmate-linux-x64.tar.gz.sha256
+            BlockWhiz-*-linux-x64.tar.gz*
             electron/dist-installer/*.AppImage
             electron/dist-installer/*.AppImage.sha256
             electron/dist-installer/*.deb
@@ -159,7 +161,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - name: Build portable tarball (linux/arm64)
-        run: bash build-release.sh ${{ inputs.version || '1.7.0' }} linux arm64
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" linux arm64
 
       # arm64 runner では electron-builder 同梱の fpm (x86_64バイナリ) が動かないため
       # deb は生成せず AppImage のみビルドする。
@@ -167,8 +169,9 @@ jobs:
         working-directory: electron
         run: |
           npm install --no-audit --no-fund
+          # リリース命名規則（linux-arm64）に合わせて arch を明示指定
           npx electron-builder --linux AppImage --arm64 \
-            -c.appImage.artifactName="CraftMate-linux-arm64.AppImage"
+            -c.appImage.artifactName='BlockWhiz-${version}-linux-arm64.AppImage'
 
       - name: Generate SHA256 checksums (arm64)
         working-directory: electron/dist-installer
@@ -182,8 +185,7 @@ jobs:
         with:
           name: craftmate-linux-arm64
           path: |
-            craftmate-linux-arm64.tar.gz
-            craftmate-linux-arm64.tar.gz.sha256
+            BlockWhiz-*-linux-arm64.tar.gz*
             electron/dist-installer/*.AppImage
             electron/dist-installer/*.AppImage.sha256
             electron/dist-installer/*.deb
@@ -215,16 +217,14 @@ jobs:
         shell: bash
         run: |
           set -e
-          VERSION="${{ inputs.version || '1.7.0' }}"
           cd electron
           npm install --no-audit --no-fund
           cd ..
           for ARCH in arm64 x64; do
             echo "==> Building payload for darwin/$ARCH"
-            SKIP_PAYLOAD_COPY=0 bash build-release.sh "$VERSION" darwin "$ARCH"
+            SKIP_PAYLOAD_COPY=0 bash build-release.sh "$(node -p "require('./package.json').version")" darwin "$ARCH"
             (cd electron && npx electron-builder --mac dmg --${ARCH} \
-              -c.mac.identity=null \
-              -c.mac.artifactName="CraftMate-macos-${ARCH}.dmg")
+              -c.mac.identity=null)
           done
           ls -la electron/dist-installer/*.dmg
 
@@ -388,8 +388,8 @@ jobs:
             if [ ! -f "$WIN/$f" ]; then echo "MISSING: $WIN/$f"; exit 1; fi
           done
           for d in craftmate-linux-x64 craftmate-linux-arm64; do
-            if [ ! -f "artifacts/$d/$d.tar.gz" ]; then echo "MISSING: artifacts/$d/$d.tar.gz"; exit 1; fi
-            if [ ! -f "artifacts/$d/$d.tar.gz.sha256" ]; then echo "MISSING: artifacts/$d/$d.tar.gz.sha256"; exit 1; fi
+            if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz" >/dev/null; then echo "MISSING: $d versioned tarball"; exit 1; fi
+            if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz.sha256" >/dev/null; then echo "MISSING: $d versioned tarball .sha256"; exit 1; fi
             if ! compgen -G "artifacts/$d/electron/dist-installer/*.AppImage" >/dev/null; then echo "MISSING: $d AppImage"; exit 1; fi
             if ! compgen -G "artifacts/$d/electron/dist-installer/*.AppImage.sha256" >/dev/null; then echo "MISSING: $d AppImage.sha256"; exit 1; fi
           done

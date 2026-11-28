@@ -75,9 +75,13 @@
       "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "artifactName": "CraftMate-macos-${arch}.dmg"
+      "artifactName": "BlockWhiz-macos-${version}-${arch}.dmg"
+    },
+    "appImage": {
+      "artifactName": "BlockWhiz-${version}-linux-${arch}.AppImage"
     },
     "deb": {
+      "artifactName": "BlockWhiz-${version}-linux-${arch}.deb",
       "depends": [
         "libgtk-3-0",
         "libnotify4",

@@ -8,7 +8,7 @@
 #       ./build-release.sh 1.4.0 darwin arm64
 #
 # 出力:
-#   craftmate-<os>-<arch>.tar.gz  … Node.js不要で動くポータブルtarball
+#   BlockWhiz-<version>-<os>-<arch>.tar.gz  … Node.js不要で動くポータブルtarball
 #     - dist/ public/ node_modules/ package.json
 #     - start.sh (node dist/index.js を起動)
 #     - README-PORTABLE.txt
@@ -36,7 +36,7 @@ case "$ARCH" in
   aarch64)      ARCH=arm64 ;;
 esac
 
-OUT_NAME="craftmate-${OS}-${ARCH}"
+OUT_NAME="BlockWhiz-${VERSION}-${OS}-${ARCH}"
 STAGE="$(mktemp -d)/${OUT_NAME}"
 
 echo "==> BlockWhiz ${VERSION} build (${OS}/${ARCH})"
