@@ -75,4 +75,6 @@
 
 | 変数 | 必須度 | 用途 | 設定例 | 本番の注意点 |
 |---|---|---|---|---|
-| `CRAFTMATE_AUTH_URL` | **必須(クラウドログイン時)** | auth-serverの公開URL | `https://auth.example.com` | `https://`必須。`http://`は`127.0.0.1`/`localhost`のみ許可（開発用）。**末尾スラッシュは自動除去**。未設定→クラウド認証全体が503で無効化（ローカルログインは影響なし） |
+| `CRAFTMATE_AUTH_URL` | 任意(上書き用) | auth-serverの公開URLを環境変数で上書き | `https://auth.example.com` | 通常は`auth-server.json`同梱で配布するため**ユーザー設定不要**。`https://`必須。`http://`は`127.0.0.1`/`localhost`のみ許可（開発用）。**末尾スラッシュは自動除去**。未設定かつ`auth-server.json`も空→クラウド認証全体が503で無効化（ローカルログインは影響なし） |
+
+> **配布方式**: リリースビルド前にリポジトリ直下の`auth-server.json`（`{"authUrl":"https://..."}`）へ公開Auth Server URLを設定する。`build-release.sh`と`installer/Build-Release.ps1`がペイロードへ同梱する。`auth-server.json`は公開情報のみで、Client Secret等の秘密情報は含めない。

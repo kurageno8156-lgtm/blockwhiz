@@ -87,15 +87,15 @@
 
 ## C. デスクトップアプリ側の設定
 
-### C-1. CRAFTMATE_AUTH_URLの配布
-- [ ] ユーザーへの設定方法を決定:
-  - [ ] (a) 環境変数`CRAFTMATE_AUTH_URL=https://auth.example.com`を案内
-  - [ ] (b) アプリ内設定UIの実装（今後の拡張）
-  - [ ] (c) ビルド時埋め込み（非推奨）
-- [ ] ユーザー向けドキュメントに設定手順を記載
+### C-1. Auth Server URLの配布（auth-server.json同梱）
+- [ ] リリースビルド前にリポジトリ直下の`auth-server.json`へ`{"authUrl":"https://auth.example.com"}`を設定
+- [ ] `auth-server.json`に秘密情報（Client Secret/JWT鍵等）が含まれていないことを確認
+- [ ] `build-release.sh` / `installer/Build-Release.ps1` / Electron Builderの成果物に`auth-server.json`が含まれることを確認
+- [ ] 特定ユーザーだけ別URLへ向けたい場合のみ、環境変数`CRAFTMATE_AUTH_URL`で上書き可能（通常は不要）
+- [ ] ユーザー向けドキュメントに「クラウドログインはインストール後すぐ利用可能」と記載
 
 ### C-2. 動作確認
-- [ ] `CRAFTMATE_AUTH_URL`を設定した状態でアプリを起動
+- [ ] `auth-server.json`同梱（または`CRAFTMATE_AUTH_URL`設定）した状態でアプリを起動
 - [ ] ログイン画面に「Google でログイン（クラウド）」ボタンが表示されることを確認
 - [ ] ボタンをクリックしてGoogle認証ページに遷移することを確認
 - [ ] 認証完了後にアプリに戻り、ダッシュボードが表示されることを確認
@@ -145,7 +145,8 @@
 - [ ] Resendのダッシュボードで送信ログを確認
 
 ### E-4. デスクトップアプリがクラウド認証を認識しない
-- [ ] `CRAFTMATE_AUTH_URL`が正しく設定されているか確認（`https://`、末尾スラッシュなし）
+- [ ] 配布物の`resources/payload/auth-server.json`（ポータブル版はペイロード直下）が存在し`authUrl`が`https://`で設定されているか確認
+- [ ] 上書き確認が必要な場合のみ`CRAFTMATE_AUTH_URL`が正しく設定されているか確認（`https://`、末尾スラッシュなし）
 - [ ] `/api/cloud/status`で`configured: true`が返るか確認
 - [ ] auth-serverの`/ops/health`が`{ ok: true }`を返すか確認
-- [ ] ファイアウォール・セキュリティグループで`CRAFTMATE_AUTH_URL`へのHTTPS(443)が許可されているか確認
+- [ ] ファイアウォール・セキュリティグループでAuth Server URLへのHTTPS(443)が許可されているか確認
