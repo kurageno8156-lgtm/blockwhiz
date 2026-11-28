@@ -77,7 +77,8 @@ jobs:
           # （GitHub Release の公開はローカルの Auto-Release.ps1 が担当）。
           # 出力先をワークスペース内の専用フォルダーに固定し、
           # 後続の upload-artifact パスと一致させる。
-          .\installer\Build-Release.ps1 -Version ${{ inputs.version || github.ref_name }} -OutputDirectory "${{ github.workspace }}\release-artifacts"
+          # Build-Release.ps1 のバージョンは package.json を正とするため -Version は渡さない。
+          .\installer\Build-Release.ps1 -OutputDirectory "${{ github.workspace }}\release-artifacts"
 
       # TODO(マルチアーキ):
       #   - x86 (32bit) ビルド: csc /platform:x86 + 32bit Node 同梱
