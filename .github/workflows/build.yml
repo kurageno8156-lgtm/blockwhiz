@@ -516,7 +516,12 @@ jobs:
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
           echo "APPIMAGE X64: PASS"
 
+      - name: Dump AppImage log on failure (x64)
+        if: failure()
+        run: tail -120 /tmp/bw-appimage.log || true
+
       - name: Verify deb package (x64)
+        if: always()
         run: |
           set -e
           cd artifacts/lx64/electron/dist-installer
@@ -588,3 +593,7 @@ jobs:
           pkill -f 'BlockWhiz-1.8.0-linux-arm64.AppImage' 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
           echo "APPIMAGE ARM64: PASS"
+
+      - name: Dump AppImage log on failure (arm64)
+        if: failure()
+        run: tail -120 /tmp/bw-appimage-arm64.log || true
