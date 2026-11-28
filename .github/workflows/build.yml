@@ -19,6 +19,16 @@ on:
         required: false
         type: boolean
         default: false
+      verify_linux:
+        description: 'Run Linux runtime verification against artifacts from a previous run (v1.8.0 pre-release check)'
+        required: false
+        type: boolean
+        default: false
+      verify_artifacts_run:
+        description: 'Run ID to download Linux artifacts from when verify_linux=true'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -439,3 +449,142 @@ jobs:
             echo "Uploading $f"
             gh release upload "$TAG" "$f" -R "$REPO" --clobber
           done
+
+  # ============================================================
+  # Linux ランタイム検証（v1.8.0 リリース前チェック・一時的）
+  # verify_linux=true の場合のみ実行。指定 run の Linux 成果物を
+  # ダウンロードし、AppImage / deb / tarball を実際に起動して
+  # /api/version とローカル認証を確認する。Release には関与しない。
+  # ============================================================
+  verify-linux-x64:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux == true
+    steps:
+      - name: Download Linux x64 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download "${{ inputs.verify_artifacts_run }}" -n craftmate-linux-x64 -D artifacts/lx64 -R "${{ github.repository }}"
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            xvfb xauth curl jq
+
+      - name: Verify portable tarball (x64)
+        run: |
+          set -e
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/lx64/BlockWhiz-1.8.0-linux-x64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-x64
+          grep '"version": "1.8.0"' package.json
+          ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"WrongPass999"}' | grep -q 401
+          kill $SERVER_PID 2>/dev/null || true
+          echo "TARBALL X64: PASS"
+
+      - name: Verify AppImage (x64)
+        run: |
+          set -e
+          cd artifacts/lx64/electron/dist-installer
+          chmod +x BlockWhiz-1.8.0-linux-x64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-x64.AppImage > /tmp/bw-appimage.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "x64"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f 'BlockWhiz-1.8.0-linux-x64.AppImage' 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          echo "APPIMAGE X64: PASS"
+
+      - name: Verify deb package (x64)
+        run: |
+          set -e
+          cd artifacts/lx64/electron/dist-installer
+          sudo apt-get install -y ./BlockWhiz-1.8.0-linux-x64.deb
+          BIN=$(find /opt /usr -name 'BlockWhiz' -type f 2>/dev/null | head -1)
+          [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -i blockwhiz; exit 1; }
+          echo "Installed binary: $BIN"
+          xvfb-run -a "$BIN" > /tmp/bw-deb.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci03","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f "$BIN" 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          echo "DEB X64: PASS"
+
+  verify-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux == true
+    steps:
+      - name: Download Linux arm64 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download "${{ inputs.verify_artifacts_run }}" -n craftmate-linux-arm64 -D artifacts/larm64 -R "${{ github.repository }}"
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            xvfb xauth curl jq
+
+      - name: Verify portable tarball (arm64)
+        run: |
+          set -e
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/larm64/BlockWhiz-1.8.0-linux-arm64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-arm64
+          grep '"version": "1.8.0"' package.json
+          ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci04","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci04","password":"TestPass123!"}' | jq -e '.success == true'
+          kill $SERVER_PID 2>/dev/null || true
+          echo "TARBALL ARM64: PASS"
+
+      - name: Verify AppImage (arm64)
+        run: |
+          set -e
+          cd artifacts/larm64/electron/dist-installer
+          chmod +x BlockWhiz-1.8.0-linux-arm64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-arm64.AppImage > /tmp/bw-appimage-arm64.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "arm64"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci05","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f 'BlockWhiz-1.8.0-linux-arm64.AppImage' 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          echo "APPIMAGE ARM64: PASS"
