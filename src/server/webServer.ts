@@ -1556,7 +1556,8 @@ export class WebServer {
           tokenCodeChallenge: challenge,
           clientState,
         });
-        this.pendingOAuth.set(`cloud:${providerId}`, {
+        // state をキーにすることで複数の同時ログイン試行が互いを上書きしない
+        this.pendingOAuth.set(`cloud:${clientState}`, {
           state: clientState, codeVerifier: verifier, clientId: '(cloud)',
           createdAt: Date.now(), purpose: 'login',
         });
@@ -1581,12 +1582,12 @@ export class WebServer {
       const { code, state, error } = req.query as Record<string, string>;
       if (error) { this.debugLog(`cloud oauth callback provider error: ${error}`); return finish(false, '認証がキャンセルまたは拒否されました。'); }
       if (!code || !state) return finish(false, '認証コードが返されませんでした。');
-      const pending = this.pendingOAuth.get('cloud:google');
+      const pending = this.pendingOAuth.get(`cloud:${state}`);
       if (!pending || pending.state !== state || pending.purpose !== 'login') {
         this.debugLog('cloud oauth callback rejected: unknown/expired state');
         return finish(false, '認証セッションが無効または期限切れです。アプリからやり直してください。');
       }
-      this.pendingOAuth.delete('cloud:google');
+      this.pendingOAuth.delete(`cloud:${state}`);
       try {
         const tokens = await cloudOAuthExchange({
           code,
