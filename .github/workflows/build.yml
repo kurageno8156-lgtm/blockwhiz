@@ -533,10 +533,18 @@ jobs:
           BIN=$(find /opt /usr -type f -perm -u+x 2>/dev/null | grep -iE '/(blockwhiz|craftmate-desktop)$' | head -1)
           [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -iE 'blockwhiz|craftmate'; find /opt -type f | head -20; exit 1; }
           echo "Installed binary: $BIN"
+          ls -la /opt/BlockWhiz/craftmate-desktop /opt/BlockWhiz/resources/payload/craftmate-node
+          /opt/BlockWhiz/resources/payload/craftmate-node --version || echo "craftmate-node --version FAILED"
           xvfb-run -a "$BIN" --no-sandbox > /tmp/bw-deb.log 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
-          echo
-          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          OK=0
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:3000/api/version > /tmp/bw-deb-version.json 2>/dev/null; then OK=1; break; fi
+            sleep 2
+          done
+          echo "=== deb app log (tail) ==="; tail -60 /tmp/bw-deb.log || true
+          echo "=== CraftMate_server.log (tail) ==="; tail -40 /tmp/CraftMate_server.log 2>/dev/null || true
+          [ "$OK" = 1 ] || { echo "SERVER DID NOT START"; exit 1; }
+          cat /tmp/bw-deb-version.json | jq -e '.version == "1.8.0"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci03","password":"TestPass123!"}' | jq -e '.success == true'
