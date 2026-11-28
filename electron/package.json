@@ -59,7 +59,7 @@
       "icon": "icon.png"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
       "artifactName": "BlockWhiz-Setup-${version}-win-x64.${ext}"
     },

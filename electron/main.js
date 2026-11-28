@@ -6,6 +6,14 @@
 //   native window.
 // - Kills the server process when the app quits.
 
+// ELECTRON_RUN_AS_NODE=1 が環境に残っていると Electron が Node として起動し、
+// このアプリは即終了してしまう。ユーザー環境は変更せず、起動時に検出して
+// 分かりやすいエラーで終了する。
+if (process.env.ELECTRON_RUN_AS_NODE) {
+  console.error('BlockWhiz cannot start: the ELECTRON_RUN_AS_NODE environment variable is set. Please unset it and try again.');
+  process.exit(1);
+}
+
 const { app, BrowserWindow, ipcMain, shell, net: electronNet } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
