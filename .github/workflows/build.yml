@@ -528,8 +528,9 @@ jobs:
           set -e
           cd artifacts/lx64/electron/dist-installer
           sudo apt-get install -y ./BlockWhiz-1.8.0-linux-x64.deb
-          BIN=$(find /opt /usr -name 'BlockWhiz' -type f 2>/dev/null | head -1)
-          [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -i blockwhiz; exit 1; }
+          # 実行ファイル名は executableName 既定で小文字化される（blockwhiz 等）
+          BIN=$(find /opt /usr -type f -perm -u+x 2>/dev/null | grep -iE 'blockwhiz|craftmate' | head -1)
+          [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -iE 'blockwhiz|craftmate'; find /opt -type f | head -20; exit 1; }
           echo "Installed binary: $BIN"
           xvfb-run -a "$BIN" --no-sandbox > /tmp/bw-deb.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
