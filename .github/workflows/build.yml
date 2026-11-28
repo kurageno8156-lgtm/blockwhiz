@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g. 1.6.3)'
+        description: 'Version to build (e.g. 1.7.0)'
         required: true
-        default: '1.6.3'
+        default: '1.7.0'
       publish_release:
         description: 'Create/update a GitHub Release with the built assets (explicit opt-in; leave false for verification builds)'
         required: false
@@ -77,7 +77,8 @@ jobs:
           # （GitHub Release の公開はローカルの Auto-Release.ps1 が担当）。
           # 出力先をワークスペース内の専用フォルダーに固定し、
           # 後続の upload-artifact パスと一致させる。
-          .\installer\Build-Release.ps1 -Version ${{ inputs.version || github.ref_name }} -OutputDirectory "${{ github.workspace }}\release-artifacts"
+          # Build-Release.ps1 のバージョンは package.json を正とするため -Version は渡さない。
+          .\installer\Build-Release.ps1 -OutputDirectory "${{ github.workspace }}\release-artifacts"
 
       # TODO(マルチアーキ):
       #   - x86 (32bit) ビルド: csc /platform:x86 + 32bit Node 同梱
@@ -114,7 +115,7 @@ jobs:
       # Linux 向け prebuilt の取得 + 必要時ソースビルド（build-essential/python3 は ubuntu-latest に同梱）
       # craftmate-payload/ にステージングされる（Electron の extraResources が参照）
       - name: Build portable tarball (linux/x64)
-        run: bash build-release.sh ${{ inputs.version || '1.6.3' }} linux x64
+        run: bash build-release.sh ${{ inputs.version || '1.7.0' }} linux x64
 
       # Electron デスクトップラッパー（AppImage + deb）
       # payload/dist/index.js を ELECTRON_RUN_AS_NODE で spawn し、
@@ -158,7 +159,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - name: Build portable tarball (linux/arm64)
-        run: bash build-release.sh ${{ inputs.version || '1.6.3' }} linux arm64
+        run: bash build-release.sh ${{ inputs.version || '1.7.0' }} linux arm64
 
       # arm64 runner では electron-builder 同梱の fpm (x86_64バイナリ) が動かないため
       # deb は生成せず AppImage のみビルドする。
@@ -214,7 +215,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          VERSION="${{ inputs.version || '1.6.3' }}"
+          VERSION="${{ inputs.version || '1.7.0' }}"
           cd electron
           npm install --no-audit --no-fund
           cd ..
@@ -358,9 +359,9 @@ jobs:
   # ============================================================
   # リリース（タグ push 時のみ）
   # 命名規則メモ:
-  #   - Windows 単体: v1.6.3（現行通り）
-  #   - OS 別リリース: v1.6.3-linux / v1.6.3-macos / v1.6.3-android
-  #   - 全OS同時: v1.6.3 に全アセット同梱も可
+  #   - Windows 単体: v1.7.0（現行通り）
+  #   - OS 別リリース: v1.7.0-linux / v1.7.0-macos / v1.7.0-android
+  #   - 全OS同時: v1.7.0 に全アセット同梱も可
   # ============================================================
   release:
     # Windows x64 + Linux x64/ARM64 の全対象ビルド成果物を GitHub Release に添付する。

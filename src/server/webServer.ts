@@ -30,10 +30,12 @@ import {
   cloudAuthConfigured, getCloudSession, clearCloudSession,
   cloudRegister, cloudLogin, cloudLogout, cloudChangePassword, cloudMe,
   ensureFreshAccessToken, cloudCraftmateUser, saveCloudSessionForLogin,
+  cloudOAuthStart, cloudOAuthExchange,
   cloudRequestEmailVerification, cloudConfirmEmailVerification,
   cloudRequestPasswordReset, cloudConfirmPasswordReset,
   cloudDeleteAccount, cloudChangeEmail,
 } from './cloudAuth.js';
+import { findReleaseAsset } from './releaseAsset.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,6 +74,7 @@ export class WebServer {
   private lastSocketActivityAt: number = Date.now();
   private idleShutdownTimer: NodeJS.Timeout | null = null;
   private updateCheckCache: { at: number; data: any } | null = null;
+  private cloudConfigWarnedAt = 0;
   // 統合版（Bedrock）機能は bedrock-app/ のゲーム内アドオンへ移行。
   // 旧 /api/bedrock/* および /api/bedrock-pack は削除済み。
   // 進行中の OAuth フロー: platform -> { state, codeVerifier, clientId, clientSecret, createdAt, purpose }
@@ -572,7 +575,7 @@ export class WebServer {
     // GitHub 最新リリースと現在バージョンを比較し、自OS用アセット名を返す。
     // 結果は10分キャッシュ（GitHub API のレート制限対策）。
     this.app.get('/api/version/check', async (req, res) => {
-      const repo = 'kurageno8156-lgtm/craftmate-payload';
+      const repo = 'kurageno8156-lgtm/blockwhiz';
       const current = this.appVersion || '0.0.0';
       const platform = process.platform;
       const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -593,25 +596,22 @@ export class WebServer {
         const rel = this.updateCheckCache.data;
         const latest = String(rel.tag_name || '').replace(/^v/, '');
         const updateAvailable = this.compareVersions(latest, current) > 0;
-        // 自OS用アセット名の決定（他OSのファイルは絶対に選ばない）
-        let assetName = '';
-        if (platform === 'win32') assetName = 'CraftMate_Setup.exe';
-        else if (platform === 'linux') assetName = `CraftMate-linux-${arch}.AppImage`;
-        else if (platform === 'darwin') assetName = '';
-        const asset = (rel.assets || []).find((a: { name: string }) => a.name === assetName);
+        // 自OS/arch用アセットを選択（BlockWhiz新命名優先・旧CraftMate命名も互換許容）。
+        // 他OSのファイルは絶対に選ばない。見つからなければ downloadUrl=null。
+        const asset = findReleaseAsset(rel.assets || [], platform, arch, latest);
         // Electron デスクトップ版（AppImage/deb）は CRAFTMATE_DESKTOP=1 が
         // 設定されるため、Linux でもアプリ内アップデートを有効化する。
         // ポータブル tarball（ブラウザ利用）は従来通り手動ダウンロード。
         const canAutoUpdate = platform === 'win32' ||
           (platform === 'linux' && process.env.CRAFTMATE_DESKTOP === '1');
-        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? assetName : 'none'} canAutoUpdate=${canAutoUpdate}`);
+        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? asset.name : 'none'} canAutoUpdate=${canAutoUpdate}`);
         res.json({
           currentVersion: current,
           latestVersion: latest || null,
           updateAvailable,
           platform,
           arch,
-          assetName: asset ? assetName : null,
+          assetName: asset ? asset.name : null,
           downloadUrl: asset ? asset.browser_download_url : null,
           releaseUrl: rel.html_url || null,
           canAutoUpdate,
@@ -643,6 +643,18 @@ export class WebServer {
       if (!this.isLocalUpdateRequest(req, true)) {
         this.debugLog('POST /api/launch-updater rejected: not a local authenticated request');
         return res.status(403).json({ error: 'The updater can be launched only from the authenticated local dashboard.' });
+      }
+      // Electronデスクトップ版（resources\payload\dist で実行）では
+      // CraftMate_Updater.exe はレガシーペイロード構成専用のため非対応。
+      // 誤ったパスを探して404を返すのではなく、明示的に手動更新を案内する。
+      const isElectronPayload = /[\\/]payload[\\/]dist$/i.test(__dirname)
+        || /craftmate-node/i.test(process.execPath || '');
+      if (isElectronPayload) {
+        this.debugLog('POST /api/launch-updater rejected: Electron desktop build uses installer-based updates');
+        return res.status(501).json({
+          error: 'The built-in updater is not available in the BlockWhiz desktop app. Please download and run the latest installer from the distribution page.',
+          manualUpdate: true,
+        });
       }
       // 起動前に、以前のバージョンで残った CraftMate 補助プロセスを掃除する。
       // （Updater本体はこれから起動するので対象外。node.exe/Launcher.exe の掃除は Updater 側が行う）
@@ -1347,6 +1359,14 @@ export class WebServer {
     this.app.get('/api/cloud/status', (req, res) => {
       if (!this.isLocalUpdateRequest(req, false)) return res.status(403).json({ error: 'Forbidden' });
       const configured = cloudAuthConfigured();
+      // 管理者向けログ: クラウド認証未設定を定期的に記録（利用者には status のみ返す）
+      if (!configured) {
+        const now = Date.now();
+        if (!this.cloudConfigWarnedAt || now - this.cloudConfigWarnedAt > 60 * 60 * 1000) {
+          this.cloudConfigWarnedAt = now;
+          this.debugLog('cloud auth NOT configured: set CRAFTMATE_AUTH_URL to enable cloud login (email/password + Google OAuth via auth server)');
+        }
+      }
       const session = configured ? getCloudSession() : null;
       res.json({
         configured,
@@ -1504,6 +1524,80 @@ export class WebServer {
         res.json({ success: true, message: '確認メールを新しいアドレスに送信しました。' });
       } catch (e: any) {
         res.status(e?.code === 'EMAIL_TAKEN' ? 409 : 400).json({ error: cloudErrorMessage(e) });
+      }
+    });
+
+    // ---- クラウド OAuth ログイン（Auth Server 仲介）----
+    // Client Secret は Auth Server 側にのみ存在する。デスクトップは
+    // Authorization Code + PKCE（第2PKCE）のみを扱い、ワンタイムコードを
+    // /auth/token でアクセストークンに交換する。ユーザー側の
+    // oauth-clients.json 設定は不要。
+    this.app.post('/api/cloud/oauth/start', async (req, res) => {
+      if (!this.isLocalUpdateRequest(req, false)) return res.status(403).json({ error: 'Forbidden' });
+      if (!cloudAuthConfigured()) {
+        this.debugLog('cloud oauth start rejected: CRAFTMATE_AUTH_URL not configured');
+        return res.status(503).json({ error: 'クラウド認証は設定されていません。', code: 'NOT_CONFIGURED' });
+      }
+      const body = (req.body || {}) as { provider?: string };
+      const providerId = String(body.provider || 'google');
+      if (providerId !== 'google') {
+        this.debugLog(`cloud oauth start rejected: provider ${providerId} not supported by auth server`);
+        return res.status(400).json({ error: 'このプロバイダはクラウドログインに対応していません。', code: 'PROVIDER_UNSUPPORTED' });
+      }
+      try {
+        const clientState = generateState();
+        const { verifier, challenge } = generatePkce();
+        const redirectUri = `${integrationRedirectBase()}/api/cloud/oauth/callback`;
+        const started = await cloudOAuthStart({
+          provider: providerId,
+          redirectUri,
+          tokenCodeChallenge: challenge,
+          clientState,
+        });
+        // state をキーにすることで複数の同時ログイン試行が互いを上書きしない
+        this.pendingOAuth.set(`cloud:${clientState}`, {
+          state: clientState, codeVerifier: verifier, clientId: '(cloud)',
+          createdAt: Date.now(), purpose: 'login',
+        });
+        // 期限切れフローの掃除
+        const now = Date.now();
+        for (const [k, v] of this.pendingOAuth) {
+          if (now - v.createdAt > 10 * 60 * 1000) this.pendingOAuth.delete(k);
+        }
+        this.debugLog(`cloud oauth start: ${providerId} redirect=${redirectUri}`);
+        res.json({ success: true, authUrl: started.authUrl });
+      } catch (e: any) {
+        this.debugLog(`cloud oauth start failed: ${(e as Error).message}`);
+        res.status(e?.status === 503 ? 503 : 502).json({ error: cloudErrorMessage(e), code: e?.code });
+      }
+    });
+
+    this.app.get('/api/cloud/oauth/callback', async (req, res) => {
+      const finish = (ok: boolean, message: string) => {
+        const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><title>BlockWhiz</title></head><body style="font-family:sans-serif;background:#0b0f14;color:#e4e4e7;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center;max-width:480px"><h2 style="color:${ok ? '#4ade80' : '#f87171'}">${ok ? 'ログインが完了しました' : 'ログインに失敗しました'}</h2><p>${esc(message)}</p><p style="color:#71717a;font-size:13px">このウィンドウは自動で閉じます。閉じない場合は <a href="http://127.0.0.1:${this.port}" style="color:#60a5fa">アプリに戻る</a> をクリックしてください。</p></div><script>setTimeout(function(){try{window.close()}catch(e){}},1500)</script></body></html>`);
+      };
+      const { code, state, error } = req.query as Record<string, string>;
+      if (error) { this.debugLog(`cloud oauth callback provider error: ${error}`); return finish(false, '認証がキャンセルまたは拒否されました。'); }
+      if (!code || !state) return finish(false, '認証コードが返されませんでした。');
+      const pending = this.pendingOAuth.get(`cloud:${state}`);
+      if (!pending || pending.state !== state || pending.purpose !== 'login') {
+        this.debugLog('cloud oauth callback rejected: unknown/expired state');
+        return finish(false, '認証セッションが無効または期限切れです。アプリからやり直してください。');
+      }
+      this.pendingOAuth.delete(`cloud:${state}`);
+      try {
+        const tokens = await cloudOAuthExchange({
+          code,
+          tokenCodeVerifier: pending.codeVerifier || '',
+          clientState: state,
+        });
+        saveCloudSessionForLogin(tokens);
+        this.debugLog(`cloud oauth login success: ${tokens.user?.email || tokens.user?.id || 'unknown'}`);
+        return finish(true, 'ブラウザを閉じてアプリに戻ってください。');
+      } catch (e: any) {
+        this.debugLog(`cloud oauth exchange failed: ${(e as Error).message}`);
+        return finish(false, cloudErrorMessage(e));
       }
     });
 
@@ -1805,7 +1899,7 @@ export class WebServer {
   private changePort(port: number): void {
     if (!this.server.listening) {
       this.port = port;
-      this.server.listen(port);
+      this.server.listen(port, '127.0.0.1');
       return;
     }
 
@@ -1816,7 +1910,7 @@ export class WebServer {
       }
       this.port = port;
       this.server.once('error', err => console.error(`[Web] Could not listen on port ${port}:`, err));
-      this.server.listen(port, () => console.log(`[Web] Dashboard moved to http://localhost:${port}`));
+      this.server.listen(port, '127.0.0.1', () => console.log(`[Web] Dashboard moved to http://localhost:${port}`));
     });
   }
 
@@ -1958,9 +2052,12 @@ export class WebServer {
         console.error(`[Web] Could not listen on port ${this.port}:`, err);
       };
       this.server.once('error', onError);
-      this.server.listen(this.port, () => {
+      // ループバックのみにバインドする。LAN/外部ネットワークからのアクセスを
+      // 遮断し、ダッシュボードはローカル利用専用とする。
+      // Socket.IO は同一 http.Server を共有するため自動的に loopback のみとなる。
+      this.server.listen(this.port, '127.0.0.1', () => {
         this.server.removeListener('error', onError);
-        this.debugLog(`WebServer listening on :${this.port} envPath=${this.envPath} cwd=${process.cwd()} execPath=${process.argv[1]}`);
+        this.debugLog(`WebServer listening on 127.0.0.1:${this.port} envPath=${this.envPath} cwd=${process.cwd()} execPath=${process.argv[1]}`);
         console.log('\n======================================================');
         console.log(`🌐 Web Dashboard is running at: http://localhost:${this.port}`);
         console.log('======================================================\n');
@@ -2053,8 +2150,13 @@ export class WebServer {
     // AIタスク実行中でもなくMinecraftボットも未接続なら、サーバー自身を終了する。
     // これによりブラウザだけ閉じた場合に node.exe がゾンビ化するのを防ぐ。
     // ボット接続中・タスク実行中は終了しない（自律動作を継続させるため）。
+    // Electron デスクトップ版（CRAFTMATE_DESKTOP=1）ではウィンドウの
+    // ライフサイクルは Electron 側が管理するため、この自動終了は行わない
+    // （ログイン画面でソケット未接続のまま90秒経過すると誤終了するため）。
+    const idleShutdownDisabled = process.env.CRAFTMATE_DESKTOP === '1';
     this.idleShutdownTimer = setInterval(() => {
       try {
+        if (idleShutdownDisabled) return;
         if (this.connectedSockets > 0) return;
         const idleMs = Date.now() - this.lastSocketActivityAt;
         if (idleMs < 90 * 1000) return;

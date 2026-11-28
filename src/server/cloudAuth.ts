@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { getIntegration, upsertIntegration, deleteIntegration } from '../db.js';
 import { encryptJson, decryptJson } from '../integrations.js';
 
@@ -39,8 +42,35 @@ interface StoredCloudSession {
   loginAt: number;
 }
 
+// ビルド時に同梱される公開 Auth Server URL 設定ファイル。
+// auth-server.json は {"authUrl":"https://..."} 形式。公開情報のみを含み、
+// 秘密情報は置かない。環境変数 CRAFTMATE_AUTH_URL が優先される。
+let builtinAuthUrlCache: string | null | undefined;
+function builtinAuthUrl(): string | null {
+  if (builtinAuthUrlCache !== undefined) return builtinAuthUrlCache;
+  builtinAuthUrlCache = null;
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    // dist/server/cloudAuth.js → payload ルートは ../../ 、開発時は repo ルート。
+    // モジュール相対パスのみを使う。process.cwd() は参照しない
+    // （起動ディレクトリに置かれた auth-server.json で認証先を
+    //   意図せず差し替えられるのを防ぐため）。
+    const candidates = [
+      path.resolve(here, '..', '..', 'auth-server.json'),
+    ];
+    for (const p of candidates) {
+      try {
+        const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+        const u = String(j?.authUrl || '').trim().replace(/\/+$/, '');
+        if (u) { builtinAuthUrlCache = u; break; }
+      } catch { /* next candidate */ }
+    }
+  } catch { /* ignore */ }
+  return builtinAuthUrlCache;
+}
+
 function authBaseUrl(): string | null {
-  const raw = (process.env.CRAFTMATE_AUTH_URL || '').trim().replace(/\/+$/, '');
+  const raw = ((process.env.CRAFTMATE_AUTH_URL || '').trim() || (builtinAuthUrl() || '')).replace(/\/+$/, '');
   if (!raw) return null;
   let u: URL;
   try { u = new URL(raw); } catch { return null; }
@@ -289,4 +319,60 @@ export async function cloudChangeEmail(newEmail: string): Promise<void> {
     err.code = data?.code;
     throw err;
   }
+}
+
+// ---------- OAuth ログイン（Auth Server 仲介） ----------
+// デスクトップアプリは OAuth Client Secret を一切保持しない。
+// Auth Server がプロバイダ（現状 Google のみ）との OAuth を仲介し、
+// デスクトップ側は Authorization Code + PKCE（第2PKCE）で
+// ワンタイムコードをアクセストークンに交換する。
+
+export interface CloudOAuthStartResult {
+  authUrl: string;
+  state: string;
+  expiresIn?: number;
+}
+
+export async function cloudOAuthStart(opts: {
+  provider?: string;
+  redirectUri: string;
+  tokenCodeChallenge: string;
+  clientState?: string;
+  deviceId?: string;
+}): Promise<CloudOAuthStartResult> {
+  const { status, data } = await apiRequest('/auth/oauth/start', {
+    provider: opts.provider || 'google',
+    redirectUri: opts.redirectUri,
+    tokenCodeChallenge: opts.tokenCodeChallenge,
+    clientState: opts.clientState,
+    deviceId: opts.deviceId,
+  });
+  if (status !== 200 || !data?.authUrl) {
+    const err = new Error(data?.error || 'oauth start failed') as Error & { code?: string; status?: number };
+    err.code = data?.code; err.status = status;
+    throw err;
+  }
+  return data as CloudOAuthStartResult;
+}
+
+export async function cloudOAuthExchange(opts: {
+  code: string;
+  tokenCodeVerifier: string;
+  clientState?: string;
+  deviceId?: string;
+  deviceName?: string;
+}): Promise<CloudTokens> {
+  const { status, data } = await apiRequest('/auth/token', {
+    code: opts.code,
+    tokenCodeVerifier: opts.tokenCodeVerifier,
+    clientState: opts.clientState,
+    deviceId: opts.deviceId,
+    deviceName: opts.deviceName,
+  });
+  if (status !== 200 || !data?.accessToken) {
+    const err = new Error(data?.error || 'token exchange failed') as Error & { code?: string; status?: number };
+    err.code = data?.code; err.status = status;
+    throw err;
+  }
+  return data as CloudTokens;
 }

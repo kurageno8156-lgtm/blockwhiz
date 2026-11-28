@@ -6,6 +6,14 @@
 //   native window.
 // - Kills the server process when the app quits.
 
+// ELECTRON_RUN_AS_NODE=1 が環境に残っていると Electron が Node として起動し、
+// このアプリは即終了してしまう。ユーザー環境は変更せず、起動時に検出して
+// 分かりやすいエラーで終了する。
+if (process.env.ELECTRON_RUN_AS_NODE) {
+  console.error('BlockWhiz cannot start: the ELECTRON_RUN_AS_NODE environment variable is set. Please unset it and try again.');
+  process.exit(1);
+}
+
 const { app, BrowserWindow, ipcMain, shell, net: electronNet } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
@@ -38,6 +46,15 @@ let mainWindow = null;
 let serverProc = null;
 let quitting = false;
 let payloadDirGlobal = null;
+
+// 診断ログ: パッケージ版では console 出力が見えないため
+// %TEMP%\CraftMate_server.log にも記録する（サーバー側と同じファイル）
+function diagLog(message) {
+  try {
+    const logPath = path.join(require('os').tmpdir(), 'CraftMate_server.log');
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] [main] ${message}\n`);
+  } catch (_) { /* ignore */ }
+}
 
 // ---------- Linux デスクトップ登録（.desktop + アイコン） ----------
 // AppImage はシステムに登録されないため、ユーザー領域
@@ -334,11 +351,15 @@ let retryingWithSqlJs = false;
 let serverExtraEnv = {};   // 追加で子プロセスへ渡す環境変数
 
 function startServer(payloadDir) {
+  diagLog(`startServer payloadDir=${payloadDir}`);
   const entry = path.join(payloadDir, 'dist', 'index.js');
   // 同梱の Node.js バイナリを優先使用する。
   // ELECTRON_RUN_AS_NODE で Electron を Node として使うと、
   // better-sqlite3 等のネイティブモジュールが ABI 不一致で SIGSEGV するため。
-  const bundledNode = path.join(payloadDir, 'craftmate-node');
+  // Windows では craftmate-node.exe、POSIX では craftmate-node として同梱される。
+  const bundledNode = process.platform === 'win32'
+    ? path.join(payloadDir, 'craftmate-node.exe')
+    : path.join(payloadDir, 'craftmate-node');
   const useBundled = fs.existsSync(bundledNode);
   const execPath = useBundled ? bundledNode : process.execPath;
 
@@ -381,10 +402,19 @@ function startServer(payloadDir) {
     detached: process.platform !== 'win32',
   });
   serverProc.stdout.on('data', d => process.stdout.write('[server] ' + d));
-  serverProc.stderr.on('data', d => process.stderr.write('[server] ' + d));
+  // パッケージ版では stderr が失われるため、末尾2KBを保持して終了時にログへ出す
+  let stderrTail = '';
+  serverProc.stderr.on('data', d => {
+    process.stderr.write('[server] ' + d);
+    stderrTail = (stderrTail + d.toString()).slice(-2048);
+  });
+  serverProc.on('error', (err) => {
+    diagLog(`spawn error: ${err && err.message}`);
+  });
   serverProc.on('exit', (code, signal) => {
     lastServerExit = { code, signal };
     serverProc = null;
+    diagLog(`server exited code=${code} signal=${signal} stderrTail=${JSON.stringify(stderrTail)}`);
     const crashSignal = signal === 'SIGSEGV' || signal === 'SIGABRT' || signal === 'SIGILL' || signal === 'SIGTRAP';
     if (!quitting && crashSignal && !serverExtraEnv.CRAFTMATE_USE_SQLJS) {
       // ネイティブモジュールのクラッシュ（WSL等）→ sql.js 互換モードで自動再起動
@@ -499,8 +529,10 @@ function showError(message) {
 }
 
 async function boot() {
+  diagLog('boot() start');
   const payloadDir = resolvePayloadDir();
   payloadDirGlobal = payloadDir;
+  diagLog(`payload dir: ${payloadDir}`);
   console.log('[CraftMate] payload dir:', payloadDir);
 
   // AppImage の場合はアプリケーションメニューへ自動登録（冪等・軽量）
@@ -509,36 +541,44 @@ async function boot() {
     console.log('[CraftMate] desktop entry:', JSON.stringify(reg));
   }
 
+  // 起動速度改善: ウィンドウ（ローディング画面）を最初に表示し、
+  // その後でポート確認・サーバー起動を行う。ユーザーは即座に
+  // ウィンドウを得られ、サーバー起動はバックグラウンドで進む。
+  const win = createWindow();
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
+    '<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>BlockWhiz</h2><p>Starting server…</p></div></body></html>'));
+
   // If something already serves the dashboard (e.g. previous instance), reuse it.
-  if (await probeDashboard(1500)) {
+  const alreadyUp = await probeDashboard(1500);
+  diagLog(`probeDashboard(pre-start) => ${alreadyUp}`);
+  if (alreadyUp) {
     console.log('[CraftMate] dashboard already reachable, attaching window only');
-    createWindow().loadURL(DASHBOARD_URL);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(DASHBOARD_URL);
     return;
   }
 
   // ポート3000を掴む古い CraftMate サーバーが残っていれば掃除してから起動
   await sweepPort3000();
 
-  const win = createWindow();
-  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-    '<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>BlockWhiz</h2><p>Starting server…</p></div></body></html>'));
-
   startServer(payloadDir);
 
   const deadline = Date.now() + SERVER_READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (await probeDashboard(1500)) {
+      diagLog('dashboard ready');
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.loadURL(DASHBOARD_URL);
       }
       return;
     }
-    if (!serverProc && !retryingWithSqlJs) break; // server died
+    if (!serverProc && !retryingWithSqlJs) { diagLog('server died during startup wait'); break; } // server died
     await new Promise(r => setTimeout(r, 500));
   }
   // TCPプローブで最終確認: HTTPが詰まっていてもポートが開いていれば
   // ダッシュボードURLをそのまま開く（ブラウザ側の再試行に任せる）
-  if (await tcpProbe(2000)) {
+  const tcpOk = await tcpProbe(2000);
+  diagLog(`tcpProbe(final) => ${tcpOk} serverProc=${!!serverProc}`);
+  if (tcpOk) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.loadURL(DASHBOARD_URL);
     }
@@ -585,11 +625,14 @@ function killServer() {
 }
 
 const gotLock = app.requestSingleInstanceLock();
+diagLog(`requestSingleInstanceLock => ${gotLock}`);
 const installerMode = process.argv.includes('--install') || process.argv.includes('--uninstall');
 if (!gotLock) {
+  diagLog('no single-instance lock; quitting (another instance assumed running)');
   app.quit();
 } else {
   app.on('second-instance', () => {
+    diagLog('second-instance event');
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
