@@ -51,10 +51,12 @@ function builtinAuthUrl(): string | null {
   builtinAuthUrlCache = null;
   try {
     const here = path.dirname(fileURLToPath(import.meta.url));
-    // dist/server/cloudAuth.js → payload ルートは ../../ 、開発時は repo ルート
+    // dist/server/cloudAuth.js → payload ルートは ../../ 、開発時は repo ルート。
+    // モジュール相対パスのみを使う。process.cwd() は参照しない
+    // （起動ディレクトリに置かれた auth-server.json で認証先を
+    //   意図せず差し替えられるのを防ぐため）。
     const candidates = [
       path.resolve(here, '..', '..', 'auth-server.json'),
-      path.resolve(process.cwd(), 'auth-server.json'),
     ];
     for (const p of candidates) {
       try {
