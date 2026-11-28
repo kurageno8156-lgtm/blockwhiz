@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { getIntegration, upsertIntegration, deleteIntegration } from '../db.js';
 import { encryptJson, decryptJson } from '../integrations.js';
 
@@ -39,8 +42,33 @@ interface StoredCloudSession {
   loginAt: number;
 }
 
+// ビルド時に同梱される公開 Auth Server URL 設定ファイル。
+// auth-server.json は {"authUrl":"https://..."} 形式。公開情報のみを含み、
+// 秘密情報は置かない。環境変数 CRAFTMATE_AUTH_URL が優先される。
+let builtinAuthUrlCache: string | null | undefined;
+function builtinAuthUrl(): string | null {
+  if (builtinAuthUrlCache !== undefined) return builtinAuthUrlCache;
+  builtinAuthUrlCache = null;
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    // dist/server/cloudAuth.js → payload ルートは ../../ 、開発時は repo ルート
+    const candidates = [
+      path.resolve(here, '..', '..', 'auth-server.json'),
+      path.resolve(process.cwd(), 'auth-server.json'),
+    ];
+    for (const p of candidates) {
+      try {
+        const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+        const u = String(j?.authUrl || '').trim().replace(/\/+$/, '');
+        if (u) { builtinAuthUrlCache = u; break; }
+      } catch { /* next candidate */ }
+    }
+  } catch { /* ignore */ }
+  return builtinAuthUrlCache;
+}
+
 function authBaseUrl(): string | null {
-  const raw = (process.env.CRAFTMATE_AUTH_URL || '').trim().replace(/\/+$/, '');
+  const raw = ((process.env.CRAFTMATE_AUTH_URL || '').trim() || (builtinAuthUrl() || '')).replace(/\/+$/, '');
   if (!raw) return null;
   let u: URL;
   try { u = new URL(raw); } catch { return null; }

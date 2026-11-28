@@ -128,6 +128,9 @@ fi
 mkdir -p "$STAGE"
 cp -r dist public node_modules package.json package-lock.json "$STAGE"/ 2>/dev/null || true
 cp .env.example "$STAGE"/ 2>/dev/null || true
+# 公開 Auth Server URL（クラウドログイン用・秘密情報なし）。
+# リリース時に auth-server.json の authUrl を実URLに更新してからビルドする。
+cp auth-server.json "$STAGE"/ 2>/dev/null || true
 # OAuth クライアント設定（oauth-clients.json）は Client Secret を含むため配布物に同梱しない。
 # ユーザーは %LOCALAPPDATA%\CraftMate\oauth-clients.json 等に自分で配置する。
 # デスクトップ登録用アイコン（electron/icon.png = app.ico 由来 256x256）

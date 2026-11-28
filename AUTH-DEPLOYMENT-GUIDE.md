@@ -67,13 +67,25 @@
 
 ## 3. Windowsアプリとの接続設計
 
-### CRAFTMATE_AUTH_URLの設定方法
-- **ユーザー側**: 認証情報の設定は不要。アプリは`CRAFTMATE_AUTH_URL`環境変数または設定ファイルでauth-serverのURLを知る
-- **配布形態の選択肢**:
-  - (a) 環境変数`CRAFTMATE_AUTH_URL=https://auth.example.com`をOS/ユーザー環境に設定
-  - (b) `%LOCALAPPDATA%\CraftMate\`に設定ファイルを配置（現状は環境変数のみ対応 — 設定ファイル対応は今後の拡張）
-  - (c) ビルド時に既定値を埋め込み（非推奨：URL変更時に再ビルドが必要）
-- **推奨**: 運営がauth-serverをデプロイ後、ユーザーに`CRAFTMATE_AUTH_URL`の設定方法を案内。またはアプリの初回起動ウィザードでURL入力を求めるUIを追加検討
+### CRAFTMATE_AUTH_URLの配布方式（実装済み: `auth-server.json` 同梱方式）
+
+**採用方式**: ビルド時に公開Auth Server URLを`auth-server.json`としてアプリに同梱する。
+
+- `auth-server.json` = `{"authUrl":"https://auth.example.com"}` 形式。**公開情報のみ**（秘密情報は含めない）
+- `cloudAuth.ts`の`authBaseUrl()`は以下の優先順位でURLを解決:
+  1. 環境変数`CRAFTMATE_AUTH_URL`（最優先・上級者向け上書き）
+  2. `auth-server.json`（ビルド時同梱・ペイロードルート）
+  3. いずれも無効 → クラウド認証無効（ローカルログインのみ）
+- **ユーザーは環境変数もoauth-clients.jsonも設定不要**。インストールするだけでクラウドログインが有効になる
+- `build-release.sh`と`installer/Build-Release.ps1`の両方でペイロードに同梱済み
+- **リリース手順**: auth-serverのドメイン確定後、`auth-server.json`の`authUrl`を実URLに更新してからビルド
+- URL変更時はアプリの再ビルド・再配布が必要（環境変数での上書きは可能）
+- 既存のWindowsインストーラー（NSIS）との互換性: `extraResources`でペイロード全体を同梱するため追加設定不要。`installer.nsh`の共存保護にも影響なし
+
+#### 動作確認済み（ローカルテスト）
+- `auth-server.json`にURLあり → `cloudAuthConfigured()=true`
+- `auth-server.json`空 + 環境変数あり → `cloudAuthConfigured()=true`（環境変数優先）
+- 両方なし → `cloudAuthConfigured()=false`（クラウド無効・ローカルログインのみ）
 
 ### auth-server停止時の挙動
 - `cloudAuthConfigured()`は`CRAFTMATE_AUTH_URL`の形式のみ検証（疎通確認はしない）
@@ -112,7 +124,7 @@
 ### Windowsアプリの更新方法
 - auth-server側の更新はサーバー側で実施（デスクトップアプリの再インストール不要）
 - デスクトップアプリ側の更新は既存のインストーラー（`BlockWhiz-Setup-x.x.x.exe`）で実施
-- `CRAFTMATE_AUTH_URL`が変更になった場合: ユーザーの環境変数更新が必要（または設定ファイル対応の実装後はファイル更新）
+- `auth-server.json`の`authUrl`が変更になった場合: アプリの再ビルド・再配布が必要（ユーザー環境変数`CRAFTMATE_AUTH_URL`での上書きは可能）
 
 ### 既存ユーザーへの影響
 - **ローカルアカウント（`local_users`）**: 完全に無関係。影響なし
@@ -128,7 +140,7 @@
 
 | 項目 | 内容 | 対応 |
 |---|---|---|
-| **CRAFTMATE_AUTH_URLの配布方法** | ユーザーが環境変数を設定する必要があるか、アプリ内設定UIが必要か | 運営判断。環境変数案内 or アプリ内URL入力画面の実装検討 |
+| ~~CRAFTMATE_AUTH_URLの配布方法~~ | **解決済み**: `auth-server.json`をビルド時同梱（公開情報のみ）。ユーザー設定不要 | リリース時に`auth-server.json`の`authUrl`を実URLに更新 |
 | **auth-serverのドメイン・ホスティング** | `AUTH_PUBLIC_URL`に使うドメインとホスティング先（VPS/Render/Railway等）の決定 | 運営判断。Google OAuthクライアントのリダイレクトURI登録に必要 |
 | **Google OAuthクライアントの種類** | 「ウェブアプリケーション」型で`{AUTH_PUBLIC_URL}/auth/oauth/callback/google`を登録 | Google Cloud Consoleでの作業（運営側） |
 | **メール送信ドメイン** | `MAIL_FROM`のドメインとResendでのDNS認証（SPF/DKIM） | ドメイン取得・DNS設定（運営側） |
@@ -147,6 +159,59 @@
 3. PostgreSQL・Redisのプロビジョニング
 4. Resendアカウント作成と送信ドメイン認証
 5. JWT鍵ペアの生成と安全な保管
-6. `CRAFTMATE_AUTH_URL`のユーザーへの配布方法の決定
+6. ~~`CRAFTMATE_AUTH_URL`のユーザーへの配布方法の決定~~ → **解決済み**（`auth-server.json`同梱方式・実装済み）
 
 これらが揃えば、デスクトップアプリのユーザーは`oauth-clients.json`を作成することなくクラウドログインを利用できる。
+
+## 7. Redis運用要件（明確化）
+
+| 質問 | 回答 |
+|---|---|
+| Redisは本番で必須か | **必須ではないが強く推奨**。未設定でも起動・動作するが、レート制限がメモリ内実装になり**単一インスタンスのみ有効**。複数インスタンス構成では実質無効化されるためRedis必須 |
+| Redis停止時に何が停止するか | `REDIS_URL`設定済みでRedisに接続できない場合、`ratelimit.ts`は`'unavailable'`を返し**フェイルクローズ**：ログイン・登録・パスワードリセット等の認証系エンドポイントが503で拒否される。**OAuth開始・トークン発行・ヘルスチェックは影響なし**（レート制限はログイン系のみ） |
+| フェイルクローズの対象 | `checkLoginLimit`を呼ぶエンドポイント：`/auth/login`、`/auth/register`、`/auth/password/reset/*`、`/auth/email/verify/*`等。**意図的設計**：メモリへの静かなフォールバックは行わず、複数インスタンスで制限が無効化されるのを防ぐ |
+| 復旧後の動作 | Redis復旧後、`redisStatus()`が`'ready'`に戻れば自動的にレート制限が再有効化。メモリ内の失敗カウンタはRedis側に残っていないため、Redis停止中の試行はカウントされない（フェイルクローズで拒否されるため実害なし） |
+| Redisなしで安全に運用できるか | **単一インスタンス・低トラフィックなら可能**。ただし：(a) レート制限がプロセス再起動でリセット、(b) 複数インスタンスでは各プロセス独立の緩い制限、(c) ブルートフォース耐性が低下。**本番推奨はRedis設定** |
+
+## 8. PostgreSQLバックアップ・復旧
+
+### 自動バックアップ
+- **マネージドDB推奨**: RDS/Cloud SQL/Neon等の自動バックアップ（PITR含む）を利用
+- **セルフホストの場合**: `pg_dump`をcronで定期実行
+  ```bash
+  # 例: 毎日03:00にフルバックアップ
+  0 3 * * * pg_dump "$DATABASE_URL" | gzip > /backup/auth-$(date +\%Y\%m\%d).sql.gz
+  ```
+- **保持期間**: 日次7日分 + 週次4週分 + 月次12ヶ月分を推奨
+- **バックアップ対象**: `users`, `external_identities`, `sessions`, `oauth_flows`, `oauth_codes`, `email_tokens`, `audit_logs`の全テーブル
+
+### 復元手順
+1. auth-serverを停止（`docker stop`またはPaaSのスケール0）
+2. 既存DBをリネームまたは別DBを作成
+3. バックアップからリストア:
+   ```bash
+   gunzip -c /backup/auth-YYYYMMDD.sql.gz | psql "$DATABASE_URL"
+   ```
+   または `pg_restore`（カスタムフォーマットの場合）
+4. auth-serverを起動し `/ops/health` で `{ ok: true }` を確認
+5. 主要機能の動作確認（ログイン・OAuth・メール送信）
+
+### データ保持期間
+| データ | 保持期間 | 備考 |
+|---|---|---|
+| `users`（アクティブ） | 無期限 | ユーザーが削除するまで |
+| `users`（削除済み） | `ACCOUNT_PURGE_DAYS`（既定30日） | 物理削除。`audit_logs`は`user_id=NULL`で証跡保持 |
+| `sessions` | `REFRESH_TOKEN_TTL_SECONDS`（既定30日）+ 失効 | 期限切れ・失効済みは`purgeDeletedUsers`で削除 |
+| `oauth_flows`/`oauth_codes` | `OAUTH_FLOW_TTL_SECONDS`/`ONE_TIME_CODE_TTL_SECONDS` | 期限切れは自動削除（`used_at`/`expires_at`インデックス） |
+| `email_tokens` | `EMAIL_TOKEN_TTL_SECONDS`/`PASSWORD_RESET_TOKEN_TTL_SECONDS` | 同上 |
+| `audit_logs` | **無期限**（要容量管理） | 監査証跡のため削除しない設計。容量が問題になればパーティションまたは古いレコードのアーカイブを検討 |
+
+### 障害時の復旧手順
+| 障害 | 影響 | 復旧手順 |
+|---|---|---|
+| auth-serverプロセス停止 | クラウド認証不可（ローカルログインは影響なし） | プロセス再起動。`docker restart`またはPaaSの再デプロイ |
+| PostgreSQL停止 | `/ops/health`が503。全APIがエラー | DB復旧後にauth-server再起動。接続プールは自動再接続 |
+| Redis停止 | ログイン系が503（フェイルクローズ）。OAuth/トークン発行は影響なし | Redis復旧後に自動復帰。緊急時は`REDIS_URL`を空にして再起動（レート制限がメモリ内に切替・非推奨） |
+| JWT鍵紛失 | 既存トークンが検証不可（全ユーザー再ログイン必要） | 新しい鍵ペアを生成し`AUTH_JWT_PRIVATE_KEY_PEM`/`PUBLIC_KEY_PEM`を更新。`AUTH_JWT_KID`を変更。旧公開鍵を`AUTH_JWT_PREVIOUS_PUBLIC_KEY_PEM`に設定して移行期間を確保 |
+| Google OAuth障害 | Googleログイン不可（email/password・ローカルは影響なし） | Google側の復旧を待つ。`audit_logs`で`oauth_token_exchange_failed`を確認 |
+| データ破損 | DB読み書きエラー | 最新バックアップから復元（上記手順）。`audit_logs`で破損前の最終正常時刻を特定 |
