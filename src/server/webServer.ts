@@ -35,6 +35,7 @@ import {
   cloudRequestPasswordReset, cloudConfirmPasswordReset,
   cloudDeleteAccount, cloudChangeEmail,
 } from './cloudAuth.js';
+import { findReleaseAsset } from './releaseAsset.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -595,25 +596,22 @@ export class WebServer {
         const rel = this.updateCheckCache.data;
         const latest = String(rel.tag_name || '').replace(/^v/, '');
         const updateAvailable = this.compareVersions(latest, current) > 0;
-        // 自OS用アセット名の決定（他OSのファイルは絶対に選ばない）
-        let assetName = '';
-        if (platform === 'win32') assetName = 'CraftMate_Setup.exe';
-        else if (platform === 'linux') assetName = `CraftMate-linux-${arch}.AppImage`;
-        else if (platform === 'darwin') assetName = '';
-        const asset = (rel.assets || []).find((a: { name: string }) => a.name === assetName);
+        // 自OS/arch用アセットを選択（BlockWhiz新命名優先・旧CraftMate命名も互換許容）。
+        // 他OSのファイルは絶対に選ばない。見つからなければ downloadUrl=null。
+        const asset = findReleaseAsset(rel.assets || [], platform, arch, latest);
         // Electron デスクトップ版（AppImage/deb）は CRAFTMATE_DESKTOP=1 が
         // 設定されるため、Linux でもアプリ内アップデートを有効化する。
         // ポータブル tarball（ブラウザ利用）は従来通り手動ダウンロード。
         const canAutoUpdate = platform === 'win32' ||
           (platform === 'linux' && process.env.CRAFTMATE_DESKTOP === '1');
-        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? assetName : 'none'} canAutoUpdate=${canAutoUpdate}`);
+        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? asset.name : 'none'} canAutoUpdate=${canAutoUpdate}`);
         res.json({
           currentVersion: current,
           latestVersion: latest || null,
           updateAvailable,
           platform,
           arch,
-          assetName: asset ? assetName : null,
+          assetName: asset ? asset.name : null,
           downloadUrl: asset ? asset.browser_download_url : null,
           releaseUrl: rel.html_url || null,
           canAutoUpdate,
