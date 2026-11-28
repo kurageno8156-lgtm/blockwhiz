@@ -14,9 +14,27 @@
 
 ## ⬇️ ダウンロード
 
-**[最新版をダウンロード (CraftMate_Setup.exe)](https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest/download/CraftMate_Setup.exe)**
+**[最新版をダウンロード (BlockWhiz-Setup-1.7.0-win-x64.exe)](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-Setup-1.7.0-win-x64.exe)**
 
 > 常に最新リリースがダウンロードされます。過去のバージョンは [Releases](https://github.com/kurageno8156-lgtm/blockwhiz/releases) ページから取得できます。
+> ポータブル版（インストール不要）は [BlockWhiz-1.7.0-win-x64-portable.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-1.7.0-win-x64-portable.exe) をご利用ください。
+
+### リリースアセット命名規則
+
+今後のリリースでは、ダウンロードファイル名に必ずバージョン番号を含めます。
+
+| プラットフォーム | ファイル名パターン | 例 |
+|---|---|---|
+| Windows インストーラー | `BlockWhiz-Setup-{version}-win-{arch}.exe` | `BlockWhiz-Setup-1.8.0-win-x64.exe` |
+| Windows ポータブル | `BlockWhiz-{version}-win-{arch}-portable.exe` | `BlockWhiz-1.8.0-win-x64-portable.exe` |
+| Linux AppImage | `BlockWhiz-{version}-linux-{arch}.AppImage` | `BlockWhiz-1.8.0-linux-x64.AppImage` |
+| Linux deb | `BlockWhiz-{version}-linux-{arch}.deb` | `BlockWhiz-1.8.0-linux-x64.deb` |
+| Linux ポータブル tarball | `BlockWhiz-{version}-linux-{arch}.tar.gz` | `BlockWhiz-1.8.0-linux-x64.tar.gz` |
+| macOS | `BlockWhiz-macos-{version}-{arch}.dmg` | `BlockWhiz-macos-1.8.0-arm64.dmg` |
+
+アプリ内アップデーターはこの命名規則（および旧 `CraftMate_Setup.exe` / `CraftMate-linux-*.AppImage` 形式）を自動判別します。
+
+> **レガシー資産について**: `installer/Build-Release.ps1` が生成する `CraftMate_Setup.exe` / `app_payload.zip` / `CraftMate_Updater.exe` 等の旧形式は、v1.6.3 以前のブートストラップ・アップデート経路との互換性のため**ファイル名を固定したまま**です。新命名規則は Electron 版（`electron-builder`）およびポータブル tarball（`build-release.sh`）のリリース資産に適用されます。
 
 ---
 
@@ -30,7 +48,7 @@
 - **🖥️ 見える化ダッシュボード** — 体力・満腹度・インベントリ・周囲エンティティ・AI思考ログをリアルタイム表示。クイックコマンド対応
 - **🗂️ チャットルーム** — 会話をルームごとに整理。履歴はローカルDBに永続化
 - **📺 画面共有** — ボットの一人称視点をブラウザで確認可能
-- **🔄 アプリ内アップデーター** — ワンクリックで最新版に更新。更新後は自動再起動
+- **🔄 アプリ内アップデート検出** — 新バージョンを検出してダウンロードを案内（Windowsはインストーラーが上書き更新に対応）
 - **🔌 AIモデル切替** — Gemini / OpenAI / Groq / Ollama（ローカル・無料）を設定画面から切替
 
 ---
@@ -50,22 +68,17 @@
 
 | プラットフォーム | ステータス | 配布形式 | 備考 |
 |---|---|---|---|
-| **Windows** (x64 / x86 / ARM64) | ✅ **利用可能** | `CraftMate_Setup.exe` | Node.js同梱・完全ポータブル |
-| Linux (x64 / ARM64) | ✅ **利用可能** | `CraftMate-linux-{x64,arm64}.AppImage` / `.deb` / `.tar.gz` | Electronデスクトップアプリ＋ポータブルtarball |
-| macOS (Intel / Apple Silicon) | ✅ **利用可能** | `CraftMate-macos-{arm64,x64}.dmg` | 署名・公証なし（後述の手順で起動） |
+| **Windows** (x64) | ✅ **利用可能** | `BlockWhiz-Setup-{version}-win-x64.exe` / `BlockWhiz-{version}-win-x64-portable.exe` | Electronデスクトップアプリ（v1.7.0〜） |
+| Linux (x64 / ARM64) | ⚠️ **v1.6.3 まで利用可能** | `CraftMate-linux-{x64,arm64}.AppImage` / `.deb` / `.tar.gz`（旧命名） | v1.7.0 のLinuxビルドは準備中。新命名は `BlockWhiz-{version}-linux-{arch}.AppImage` |
+| macOS (Intel / Apple Silicon) | 🚧 準備中 | `BlockWhiz-macos-{version}-{arch}.dmg`（予定） | 署名・公証なしで提供予定 |
 | Android | 💭 検討中 | APK / Google Play 検討 | Minecraft PE 連携が前提 |
 | iOS | 💭 検討中 | App Store / TestFlight 検討 | 同上 |
 
 > **モバイルをお使いの方へ**: Android / iOS 版は検討中です。
 
-### macOS 版の起動方法
+### macOS 版の起動方法（準備中）
 
-1. `CraftMate-macos-arm64.dmg`（Apple Silicon）または `CraftMate-macos-x64.dmg`（Intel）をダウンロードして開く
-2. `BlockWhiz` を `Applications` フォルダへドラッグ＆ドロップ
-3. 初回起動時、Gatekeeper により「壊れている可能性があるため開けません」と表示される場合があります（署名・公証を行っていないため）。その場合は：
-   - **Finder で BlockWhiz を Control + クリック →「開く」→ ダイアログの「開く」**
-   - または `システム設定 → プライバシーとセキュリティ →「このまま開く」`
-4. 以降は通常通り起動できます
+macOS 版は今後 `BlockWhiz-macos-{version}-{arch}.dmg`（例: `BlockWhiz-macos-1.8.0-arm64.dmg`）として提供予定です。署名・公証を行わないため、初回起動時に Gatekeeper の警告が表示される場合があります（その場合は Finder で Control + クリック →「開く」→「開く」で回避できます）。
 
 ### Linux 版の起動方法
 
@@ -73,22 +86,25 @@
 
 ```bash
 # AppImage: 実行権限を付けて起動（アプリメニュー登録は deb 版のみ）
-chmod +x CraftMate-linux-x64.AppImage
-./CraftMate-linux-x64.AppImage
+# 新命名規則: BlockWhiz-{version}-linux-{arch}.AppImage
+chmod +x BlockWhiz-1.8.0-linux-x64.AppImage
+./BlockWhiz-1.8.0-linux-x64.AppImage
 
 # または deb をインストール → アプリメニューの「BlockWhiz」から起動（x64のみ）
-sudo apt install ./CraftMate-linux-x64.deb
+sudo apt install ./BlockWhiz-1.8.0-linux-x64.deb
 ```
 
 > ARM64 版は AppImage のみ提供（deb は x64 のみ）。
+> **注意**: v1.7.0 時点で公開されている最新のLinuxアセットは v1.6.3（旧命名 `CraftMate-linux-x64.AppImage` 等）です。v1.7.0以降のLinuxビルドは上記の新命名規則で提供予定です。
 
 Electron ラッパーがサーバー（`dist/index.js`）をバックグラウンドで起動し、`http://localhost:3000` をネイティブウィンドウに表示します。ウィンドウを閉じるとサーバープロセスも自動終了します。
 
-**ポータブル tarball（従来版）**
+**ポータブル tarball**
 
 ```bash
-tar xzf craftmate-linux-x64.tar.gz
-cd craftmate-linux-x64
+# 新命名規則: BlockWhiz-{version}-linux-{arch}.tar.gz
+tar xzf BlockWhiz-1.8.0-linux-x64.tar.gz
+cd BlockWhiz-1.8.0-linux-x64
 chmod +x start.sh
 ./start.sh   # ブラウザで http://localhost:3000 を開く
 ```
@@ -99,11 +115,11 @@ chmod +x start.sh
 
 ## 📦 インストール方法
 
-1. **[CraftMate_Setup.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest/download/CraftMate_Setup.exe)** をダウンロードして実行
+1. **[BlockWhiz-Setup-1.7.0-win-x64.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-Setup-1.7.0-win-x64.exe)** をダウンロードして実行
 2. デスクトップに作成されるショートカットから **BlockWhiz** を起動
 3. 設定画面（⚙️）で AI プロバイダーと API キーを設定 → Minecraftワールドにボットが参加
 
-セットアップは以上です。アンインストールは Windows の「アプリと機能」または `Uninstall.exe` から行えます。
+セットアップは以上です。アンインストールは Windows の「アプリと機能」または `Uninstall BlockWhiz.exe` から行えます（確認画面が表示されます）。
 
 ---
 
@@ -128,13 +144,13 @@ A. Minecraftのワールドが起動しているか確認してください。�
 A. v1.3.131 以降、ブラウザ終了を検知して関連プロセスを自動終了します（ボットがMinecraft接続中を除く）。確実に終了するには設定画面の「⏻ アプリを完全に終了」ボタンを使ってください。
 
 **Q. アンインストール方法は？**
-A. まず「⏻ アプリを完全に終了」でプロセスを停止し、Windows の「アプリと機能」から BlockWhiz を削除するか、`Uninstall.exe` を実行してください。
+A. まず「⏻ アプリを完全に終了」でプロセスを停止し、Windows の「アプリと機能」から BlockWhiz を削除するか、`Uninstall BlockWhiz.exe` を実行してください。
 
 **Q. 建築が途中で止まる**
 A. v1.3.132 以降、設計図が無くてもフォールバック設計図で建築を継続し、コマンドブロック設置のタイムアウトにはリトライ＋`/setblock`フォールバックがあります。建築は1ブロックずつ設置するため時間がかかるのが正常です。
 
 **Q. 「WindowsによってPCが保護されました」（SmartScreen警告）が出る**
-A. `CraftMate_Setup.exe` はコード署名を行っていないため、初回起動時にSmartScreenの警告が表示されます。対処法:
+A. `BlockWhiz-Setup-*.exe` はコード署名を行っていないため、初回起動時にSmartScreenの警告が表示されます。対処法:
 
 1. 「**詳細情報**」をクリック
 2. 「**実行**」をクリック
@@ -143,7 +159,7 @@ A. `CraftMate_Setup.exe` はコード署名を行っていないため、初回�
 BlockWhizはあなたのPC上でのみ動作し、APIキー等の情報を外部に送信しません。コード署名証明書を導入すればこの警告は解消されます（後述「コード署名」を参照）。
 
 **Q. アップデートはどうやって適用されますか？**
-A. ダッシュボード上部に新バージョンの通知バーが表示されたら「今すぐ更新」を押してください。Windows版はアプリ内アップデーターが自動でダウンロード・適用します。Linux版 **AppImage** もアプリ内からダウンロード→SHA256検証→自動置換→再起動まで行えます（deb / tarball 版は手動更新）。設定画面の「↻ アップデートを確認」からも同じ手順で更新できます。
+A. ダッシュボード上部に新バージョンの通知バーが表示されたら「今すぐ更新」を押してください。Windows版（v1.7.0〜のElectron版）は新バージョンと対応アセット（`BlockWhiz-Setup-{version}-win-x64.exe`）を自動判別し、ダウンロードを案内します。取得したインストーラーを実行すると既存データを保持したまま上書き更新されます。Linux版 AppImage / deb / tarball は手動更新です。設定画面の「↻ アップデートを確認」からも同じ手順で確認できます。
 
 ---
 
