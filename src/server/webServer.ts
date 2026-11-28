@@ -574,7 +574,7 @@ export class WebServer {
     // GitHub 最新リリースと現在バージョンを比較し、自OS用アセット名を返す。
     // 結果は10分キャッシュ（GitHub API のレート制限対策）。
     this.app.get('/api/version/check', async (req, res) => {
-      const repo = 'kurageno8156-lgtm/craftmate-payload';
+      const repo = 'kurageno8156-lgtm/blockwhiz';
       const current = this.appVersion || '0.0.0';
       const platform = process.platform;
       const arch = process.arch === 'arm64' ? 'arm64' : 'x64';

@@ -3,7 +3,7 @@
   "productName": "BlockWhiz",
   "version": "1.7.0",
   "description": "Minecraft AI autonomous agent — desktop wrapper",
-  "homepage": "https://github.com/kurageno8156-lgtm/craftmate-payload",
+  "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
   "main": "main.js",
   "private": true,
   "scripts": {

@@ -116,7 +116,7 @@ namespace CraftMateUpdater
             Updated
         }
 
-        private const string Repository = "kurageno8156-lgtm/craftmate-payload";
+        private const string Repository = "kurageno8156-lgtm/blockwhiz";
         private const long MaximumArchiveBytes = 512L * 1024L * 1024L;
         private readonly string _installDirectory;
         private readonly TextBox _log;

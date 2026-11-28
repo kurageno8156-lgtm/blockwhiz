@@ -369,8 +369,8 @@ namespace CraftMateSetup
         private PictureBox _picAppIcon;
 
         private const string CurrentVersion = "1.6.3";
-        private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/craftmate-payload/releases/latest";
-        private const string DownloadUrl = "https://github.com/kurageno8156-lgtm/craftmate-payload/releases/download/v1.6.3/app_payload.zip";
+        private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases/latest";
+        private const string DownloadUrl = "https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.6.3/app_payload.zip";
 
         public InstallerForm(string lang)
         {
