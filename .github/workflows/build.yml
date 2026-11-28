@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g. 1.7.0)'
+        description: 'Version to build (e.g. 1.8.0)'
         required: true
-        default: '1.7.0'
+        default: '1.8.0'
       publish_release:
         description: 'Create/update a GitHub Release with the built assets (explicit opt-in; leave false for verification builds)'
         required: false
@@ -80,6 +80,19 @@ jobs:
           # Build-Release.ps1 のバージョンは package.json を正とするため -Version は渡さない。
           .\installer\Build-Release.ps1 -OutputDirectory "${{ github.workspace }}\release-artifacts"
 
+      # Electron デスクトップアプリ（NSISインストーラー + portable）
+      # v1.8.0 以降の正式 Windows リリース対象。craftmate-payload を
+      # build-release.sh でステージングしてから electron-builder を実行する。
+      - name: Stage Electron payload (win32/x64)
+        shell: bash
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" win32 x64
+
+      - name: Build Electron app (NSIS + portable, x64)
+        working-directory: electron
+        run: |
+          npm ci --no-audit --no-fund
+          npx electron-builder --win nsis portable --x64
+
       # TODO(マルチアーキ):
       #   - x86 (32bit) ビルド: csc /platform:x86 + 32bit Node 同梱
       #   - ARM64 ビルド: csc /platform:anycpu + ARM64 Node 同梱
@@ -90,7 +103,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: craftmate-windows-x64
-          path: release-artifacts/*
+          path: |
+            release-artifacts/*
+            electron/dist-installer/BlockWhiz-*
           if-no-files-found: error
 
   # ============================================================
@@ -359,9 +374,9 @@ jobs:
   # ============================================================
   # リリース（タグ push 時のみ）
   # 命名規則メモ:
-  #   - Windows 単体: v1.7.0（現行通り）
-  #   - OS 別リリース: v1.7.0-linux / v1.7.0-macos / v1.7.0-android
-  #   - 全OS同時: v1.7.0 に全アセット同梱も可
+  #   - Windows + Linux 同時: v1.8.0（現行の正式対象）
+  #   - OS 別リリース: v1.8.0-linux / v1.8.0-macos（macOS は署名・公証完了後）
+  #   - 全OS同時: v1.8.0 に全アセット同梱も可
   # ============================================================
   release:
     # Windows x64 + Linux x64/ARM64 の全対象ビルド成果物を GitHub Release に添付する。
@@ -380,13 +395,16 @@ jobs:
           merge-multiple: false
 
       # 必須成果物が揃っていない場合は Release を作成せずジョブを失敗させる。
+      # v1.8.0 の正式リリース対象:
+      #   Windows: BlockWhiz-Setup-*-win-x64.exe / BlockWhiz-*-win-x64-portable.exe
+      #   Linux:   BlockWhiz-*-linux-{x64,arm64}.tar.gz(+sha256) / AppImage(+sha256) / x64のみdeb(+sha256)
+      # レガシー CraftMate_* 資産（app_payload.zip 等）はリリース対象外。
       - name: Verify required assets exist
         run: |
           set -e
-          WIN=artifacts/craftmate-windows-x64
-          for f in app_payload.zip CraftMate_Setup.exe CraftMate_Setup.zip CraftMate_Updater.exe Uninstall.exe CraftMate_ScreenViewer.exe; do
-            if [ ! -f "$WIN/$f" ]; then echo "MISSING: $WIN/$f"; exit 1; fi
-          done
+          WIN=artifacts/craftmate-windows-x64/electron/dist-installer
+          if ! compgen -G "$WIN/BlockWhiz-Setup-*-win-x64.exe" >/dev/null; then echo "MISSING: windows NSIS installer"; exit 1; fi
+          if ! compgen -G "$WIN/BlockWhiz-*-win-x64-portable.exe" >/dev/null; then echo "MISSING: windows portable"; exit 1; fi
           for d in craftmate-linux-x64 craftmate-linux-arm64; do
             if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz" >/dev/null; then echo "MISSING: $d versioned tarball"; exit 1; fi
             if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz.sha256" >/dev/null; then echo "MISSING: $d versioned tarball .sha256"; exit 1; fi
@@ -407,9 +425,17 @@ jobs:
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "BlockWhiz $TAG" --notes "BlockWhiz $TAG"
           fi
-          # Windows x64（6ファイル・フラット構成）と Linux x64/ARM64 を添付する。
-          # craftmate-macos はリリース対象外のため含めない。
-          find artifacts/craftmate-windows-x64 artifacts/craftmate-linux-x64 artifacts/craftmate-linux-arm64 -type f | sort | while read -r f; do
+          # v1.8.0 正式対象のみ添付する:
+          #   - Windows Electron: BlockWhiz-Setup-*-win-x64.exe, BlockWhiz-*-win-x64-portable.exe
+          #   - Linux: BlockWhiz-*-linux-*.tar.gz(+sha256), AppImage/deb(+sha256)
+          # レガシー CraftMate_* 資産・*.blockmap・macOS artifact は含めない。
+          {
+            find artifacts/craftmate-windows-x64/electron/dist-installer -maxdepth 1 -type f -name 'BlockWhiz-*'
+            for d in craftmate-linux-x64 craftmate-linux-arm64; do
+              find "artifacts/$d" -maxdepth 1 -type f -name 'BlockWhiz-*.tar.gz*'
+              find "artifacts/$d/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            done
+          } | grep -v '\.blockmap$' | sort | while read -r f; do
             echo "Uploading $f"
             gh release upload "$TAG" "$f" -R "$REPO" --clobber
           done
