@@ -21,7 +21,7 @@
         card.classList.add('recommended');
         var badge = card.querySelector('.badge');
         if (badge && detected === 'linux') {
-          badge.textContent = 'あなたのOS・v1.6.3 利用可能';
+          badge.textContent = 'あなたのOS・v1.8.0 利用可能';
         } else if (badge && detected !== 'windows') {
           badge.textContent = 'あなたのOS（近日公開）';
         } else if (badge && detected === 'windows') {
@@ -34,7 +34,7 @@
       var names = { windows: 'Windows', linux: 'Linux', macos: 'macOS', android: 'Android', ios: 'iOS' };
       note.textContent = 'あなたのOSは ' + (names[detected] || detected) + ' と判定されました。' +
         (detected === 'windows' ? '今すぐダウンロードできます。'
-          : detected === 'linux' ? 'Linux 版は v1.6.3 が利用可能です（v1.7.0 は準備中）。'
+          : detected === 'linux' ? 'Linux 版は v1.8.0 が利用可能です（x64: AppImage/deb/tar.gz、ARM64: AppImage/tar.gz）。'
           : 'このOS版は近日公開予定です。Windows版は今すぐ利用できます。');
     }
   })();

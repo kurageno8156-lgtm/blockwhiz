@@ -14,10 +14,10 @@
 
 ## ⬇️ ダウンロード
 
-**[最新版をダウンロード (BlockWhiz-Setup-1.7.0-win-x64.exe)](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-Setup-1.7.0-win-x64.exe)**
+**[最新版をダウンロード (BlockWhiz-Setup-1.8.0-win-x64.exe)](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-Setup-1.8.0-win-x64.exe)**
 
 > 常に最新リリースがダウンロードされます。過去のバージョンは [Releases](https://github.com/kurageno8156-lgtm/blockwhiz/releases) ページから取得できます。
-> ポータブル版（インストール不要）は [BlockWhiz-1.7.0-win-x64-portable.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-1.7.0-win-x64-portable.exe) をご利用ください。
+> ポータブル版（インストール不要）は [BlockWhiz-1.8.0-win-x64-portable.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-win-x64-portable.exe) をご利用ください。
 
 ### リリースアセット命名規則
 
@@ -57,7 +57,7 @@
 
 | 項目 | 要件 |
 |---|---|
-| OS | Windows 10 / 11（64bit） |
+| OS | Windows 10 / 11（64bit）、Linux（x64 / ARM64） |
 | Node.js | **不要**（インストーラーに同梱） |
 | Minecraft | Java Edition **1.20.5 〜 1.21.11 推奨**（その他も自動検出・手動選択可） |
 | AI | Gemini / Groq / OpenAI の APIキー、またはローカル Ollama |
@@ -69,7 +69,7 @@
 | プラットフォーム | ステータス | 配布形式 | 備考 |
 |---|---|---|---|
 | **Windows** (x64) | ✅ **利用可能** | `BlockWhiz-Setup-{version}-win-x64.exe` / `BlockWhiz-{version}-win-x64-portable.exe` | Electronデスクトップアプリ（v1.7.0〜） |
-| Linux (x64 / ARM64) | ⚠️ **v1.6.3 まで利用可能** | `CraftMate-linux-{x64,arm64}.AppImage` / `.deb` / `.tar.gz`（旧命名） | v1.7.0 のLinuxビルドは準備中。新命名は `BlockWhiz-{version}-linux-{arch}.AppImage` |
+| Linux (x64 / ARM64) | ✅ **利用可能（v1.8.0〜）** | `BlockWhiz-{version}-linux-{arch}.AppImage` / `.deb`（x64のみ）/ `.tar.gz` | x64はAppImage/deb/tar.gz、ARM64はAppImage/tar.gz。v1.6.3以前は旧命名 `CraftMate-linux-*` |
 | macOS (Intel / Apple Silicon) | 🚧 準備中 | `BlockWhiz-macos-{version}-{arch}.dmg`（予定） | 署名・公証なしで提供予定 |
 | Android | 💭 検討中 | APK / Google Play 検討 | Minecraft PE 連携が前提 |
 | iOS | 💭 検討中 | App Store / TestFlight 検討 | 同上 |
@@ -95,7 +95,7 @@ sudo apt install ./BlockWhiz-1.8.0-linux-x64.deb
 ```
 
 > ARM64 版は AppImage のみ提供（deb は x64 のみ）。
-> **注意**: v1.7.0 時点で公開されている最新のLinuxアセットは v1.6.3（旧命名 `CraftMate-linux-x64.AppImage` 等）です。v1.7.0以降のLinuxビルドは上記の新命名規則で提供予定です。
+> **注意**: v1.8.0 で Linux 版（x64: AppImage/deb/tar.gz、ARM64: AppImage/tar.gz）を新命名規則で公開しました。それ以前の Linux アセットは v1.6.3 の旧命名 `CraftMate-linux-*` が最新です。
 
 Electron ラッパーがサーバー（`dist/index.js`）をバックグラウンドで起動し、`http://localhost:3000` をネイティブウィンドウに表示します。ウィンドウを閉じるとサーバープロセスも自動終了します。
 
@@ -115,7 +115,7 @@ chmod +x start.sh
 
 ## 📦 インストール方法
 
-1. **[BlockWhiz-Setup-1.7.0-win-x64.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.7.0/BlockWhiz-Setup-1.7.0-win-x64.exe)** をダウンロードして実行
+1. **[BlockWhiz-Setup-1.8.0-win-x64.exe](https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-Setup-1.8.0-win-x64.exe)** をダウンロードして実行
 2. デスクトップに作成されるショートカットから **BlockWhiz** を起動
 3. 設定画面（⚙️）で AI プロバイダーと API キーを設定 → Minecraftワールドにボットが参加
 
