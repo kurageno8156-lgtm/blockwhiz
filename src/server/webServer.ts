@@ -79,6 +79,12 @@ export class WebServer {
   // 旧 /api/bedrock/* および /api/bedrock-pack は削除済み。
   // 進行中の OAuth フロー: platform -> { state, codeVerifier, clientId, clientSecret, createdAt, purpose }
   private pendingOAuth: Map<string, { state: string; codeVerifier?: string; clientId: string; clientSecret?: string; createdAt: number; purpose?: 'login' | 'integration'; nonce?: string; craftmateUser?: string }> = new Map();
+  // リモートアクセス（LAN公開）設定。既定は loopback のみで待ち受ける。
+  // CRAFTMATE_WEB_BIND でバインドアドレスを変更できるが、非 loopback に
+  // する場合は CRAFTMATE_REMOTE_TOKEN（16文字以上）が必須。未設定なら
+  // loopback にフォールバックする（認証なしの LAN 公開を防ぐ fail-safe）。
+  private readonly webBind: string;
+  private readonly remoteToken: string | null;
 
 
   constructor(
@@ -91,6 +97,9 @@ export class WebServer {
     this.agent = agent;
     this.port = port;
     this.envPath = envPath;
+    const remoteCfg = this.resolveRemoteConfig();
+    this.webBind = remoteCfg.bind;
+    this.remoteToken = remoteCfg.token;
     try {
       this.updateToken = this.loadUpdateToken();
     } catch (error) {
@@ -111,6 +120,27 @@ export class WebServer {
     this.io = new SocketIOServer(this.server, {
       cors: { origin: '*' },
       transports: ['websocket'],
+    });
+    // socket.io のハンドシェイクも HTTP ミドルウェアを通らないため、
+    // 非 loopback からの接続はここでリモートトークンを検証する。
+    // ブラウザの WebSocket ハンドシェイクは Cookie を自動送信するため、
+    // ?token= で発行済みの bw_remote Cookie がそのまま使える。
+    this.io.use((socket, next) => {
+      const addr = (socket.handshake.address || '').toLowerCase();
+      if (this.isLoopbackAddress(addr)) return next();
+      if (!this.remoteToken) return next(new Error('remote access disabled'));
+      const cookieHeader = String(socket.handshake.headers.cookie || '');
+      let cookieToken: string | null = null;
+      for (const part of cookieHeader.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq < 0) continue;
+        if (part.slice(0, eq).trim() === 'bw_remote') cookieToken = decodeURIComponent(part.slice(eq + 1).trim()) || null;
+      }
+      const q = socket.handshake.query && (socket.handshake.query as Record<string, unknown>).token;
+      const a = (socket.handshake.auth as Record<string, unknown> | undefined)?.token;
+      const supplied = [a, q, cookieToken].find(v => typeof v === 'string' && v) as string | undefined;
+      if (this.remoteTokenMatches(supplied || null)) return next();
+      next(new Error('remote access token required'));
     });
     this.installEarlyBodyCapture();
 
@@ -281,6 +311,9 @@ export class WebServer {
       res.setHeader('Expires', '0');
       next();
     });
+    // 非 loopback からのアクセスはリモートトークンを要求するネットワーク層ゲート。
+    // loopback（従来のローカル利用）は常に通過する。
+    this.app.use((req, res, next) => this.remoteAccessGuard(req, res, next));
     // body-parser/express.json は環境によってボディ読み取りがハングする
     // 「wedged」状態が観測されたため、タイムアウト付きの独自パーサーに置き換える
     this.app.use((req, res, next) => this.readJsonBody(req, res, next));
@@ -483,6 +516,86 @@ export class WebServer {
     return token;
   }
 
+  // --- リモートアクセス（LAN公開） ---
+
+  private static readonly LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '']);
+
+  private isLoopbackAddress(addr: string | undefined | null): boolean {
+    const a = (addr || '').toLowerCase().replace(/^::ffff:/, '');
+    return WebServer.LOOPBACK_ADDRS.has(a);
+  }
+
+  /**
+   * CRAFTMATE_WEB_BIND / CRAFTMATE_REMOTE_TOKEN を解決する。
+   * 非 loopback バインドは 16文字以上のトークンが必須。条件を満たさない
+   * 場合は loopback にフォールバックし remoteToken=null とする
+   * （認証なしの LAN 公開を防ぐ fail-safe）。
+   */
+  private resolveRemoteConfig(): { bind: string; token: string | null } {
+    const bind = ((process.env.CRAFTMATE_WEB_BIND || '127.0.0.1').trim()) || '127.0.0.1';
+    const token = (process.env.CRAFTMATE_REMOTE_TOKEN || '').trim();
+    if (this.isLoopbackAddress(bind)) {
+      if (token) console.log('[Web] CRAFTMATE_REMOTE_TOKEN is set but bind address is loopback; remote access stays disabled.');
+      return { bind: '127.0.0.1', token: null };
+    }
+    if (token.length < 16) {
+      console.error(`[Web] CRAFTMATE_WEB_BIND=${bind} requires CRAFTMATE_REMOTE_TOKEN (>=16 chars). Refusing remote bind; falling back to 127.0.0.1.`);
+      return { bind: '127.0.0.1', token: null };
+    }
+    console.log(`[Web] Remote access enabled: listening on ${bind} (token required for non-loopback clients).`);
+    return { bind, token };
+  }
+
+  /** リクエストからリモートトークンを抽出（Authorization Bearer / ?token= / Cookie） */
+  private extractRemoteToken(req: express.Request): string | null {
+    const auth = String(req.headers.authorization || '');
+    if (auth.startsWith('Bearer ')) return auth.slice(7).trim() || null;
+    const q = req.query && (req.query as Record<string, unknown>).token;
+    if (typeof q === 'string' && q) return q;
+    const cookieHeader = String(req.headers.cookie || '');
+    for (const part of cookieHeader.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq < 0) continue;
+      if (part.slice(0, eq).trim() === 'bw_remote') return decodeURIComponent(part.slice(eq + 1).trim()) || null;
+    }
+    return null;
+  }
+
+  private remoteTokenMatches(supplied: string | null): boolean {
+    if (!supplied || !this.remoteToken) return false;
+    const a = Buffer.from(supplied, 'utf8');
+    const b = Buffer.from(this.remoteToken, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /**
+   * 非 loopback からのリクエストに対するネットワーク層ゲート。
+   * CRAFTMATE_WEB_BIND が非 loopback かつ CRAFTMATE_REMOTE_TOKEN 設定時のみ
+   * 動作し、有効なトークン提示で bw_remote Cookie を発行する。
+   * トークン無し・不一致は 403。loopback は常に通過（従来動作）。
+   */
+  private remoteAccessGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
+    if (this.isLoopbackAddress(req.socket.remoteAddress)) return next();
+    if (!this.remoteToken) {
+      res.status(403).json({ error: 'Remote access is disabled on this server.' });
+      return;
+    }
+    const supplied = this.extractRemoteToken(req);
+    if (!this.remoteTokenMatches(supplied)) {
+      res.status(403).json({ error: 'Remote access requires a valid token.' });
+      return;
+    }
+    (req as express.Request & { remoteAuthed?: boolean }).remoteAuthed = true;
+    const cookie = String(req.headers.cookie || '');
+    if (!/(?:^|;\s*)bw_remote=/.test(cookie)) {
+      // SameSite=Strict でクロスサイト送信を抑止。HttpOnly は付けない:
+      // socket.io の WebSocket ハンドシェイクはブラウザが Cookie を自動送信するが、
+      // サーバー側で Cookie を検証するため JS からの読み取りは不要。
+      res.setHeader('Set-Cookie', `bw_remote=${encodeURIComponent(this.remoteToken)}; Path=/; SameSite=Strict`);
+    }
+    next();
+  }
+
   private isLocalUpdateRequest(req: express.Request, requireToken: boolean): boolean {
     const reject = (reason: string): boolean => {
       this.debugLog(`isLocalUpdateRequest rejected (${req.method} ${req.url}): ${reason}` +
@@ -491,7 +604,11 @@ export class WebServer {
     };
 
     const address = (req.socket.remoteAddress || '').toLowerCase().replace(/^::ffff:/, '');
-    if (address !== '127.0.0.1' && address !== '::1') return reject('non-loopback remote address');
+    // loopback に加え、リモートトークン認証済みの非 loopback クライアントも許可する。
+    // Origin/Host/sec-fetch-site の既存チェックはそのまま適用されるため、
+    // クロスサイトからの悪用は引き続き防がれる。
+    const remoteAuthed = (req as express.Request & { remoteAuthed?: boolean }).remoteAuthed === true;
+    if (address !== '127.0.0.1' && address !== '::1' && !remoteAuthed) return reject('non-loopback remote address');
     const host = String(req.headers.host || '').toLowerCase();
     if (!host) return reject('missing Host header');
 
@@ -1899,7 +2016,7 @@ export class WebServer {
   private changePort(port: number): void {
     if (!this.server.listening) {
       this.port = port;
-      this.server.listen(port, '127.0.0.1');
+      this.server.listen(port, this.webBind);
       return;
     }
 
@@ -1910,7 +2027,7 @@ export class WebServer {
       }
       this.port = port;
       this.server.once('error', err => console.error(`[Web] Could not listen on port ${port}:`, err));
-      this.server.listen(port, '127.0.0.1', () => console.log(`[Web] Dashboard moved to http://localhost:${port}`));
+      this.server.listen(port, this.webBind, () => console.log(`[Web] Dashboard moved to http://${this.webBind}:${port}`));
     });
   }
 
@@ -2055,9 +2172,9 @@ export class WebServer {
       // ループバックのみにバインドする。LAN/外部ネットワークからのアクセスを
       // 遮断し、ダッシュボードはローカル利用専用とする。
       // Socket.IO は同一 http.Server を共有するため自動的に loopback のみとなる。
-      this.server.listen(this.port, '127.0.0.1', () => {
+      this.server.listen(this.port, this.webBind, () => {
         this.server.removeListener('error', onError);
-        this.debugLog(`WebServer listening on 127.0.0.1:${this.port} envPath=${this.envPath} cwd=${process.cwd()} execPath=${process.argv[1]}`);
+        this.debugLog(`WebServer listening on ${this.webBind}:${this.port} envPath=${this.envPath} cwd=${process.cwd()} execPath=${process.argv[1]}`);
         console.log('\n======================================================');
         console.log(`🌐 Web Dashboard is running at: http://localhost:${this.port}`);
         console.log('======================================================\n');
