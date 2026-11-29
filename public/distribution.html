@@ -106,6 +106,11 @@
             <ul><li>OS: Ubuntu 22.04+ / Debian 12+ / Fedora 40+（x64・ARM64）</li><li>アーキテクチャ: x64（AppImage / deb / tar.gz）、ARM64（AppImage / tar.gz。deb は x64 のみ）</li><li>Node.js: 不要（Electron同梱）</li><li>Minecraft: Java Edition 1.20.5〜1.21.11 推奨</li></ul>
             <ol><li><strong>AppImage</strong>: ダウンロード後 <code>chmod +x BlockWhiz-1.8.0-linux-x64.AppImage</code> → 実行（FUSEが無い環境は <code>--appimage-extract-and-run</code>）</li><li><strong>deb</strong>: <code>sudo apt install ./BlockWhiz-1.8.0-linux-x64.deb</code> → アプリメニューの「BlockWhiz」から起動</li><li><strong>tarball</strong>: 展開して <code>./start.sh</code>（従来のNode.js直起動版）</li></ol>
             <p>Electron版はサーバー起動・ポート3000待機・ウィンドウ表示・終了時のプロセス停止を自動で行います。tarball版は引き続き利用可能です。</p>
+            <p><strong>かんたんインストール（推奨）</strong>：OSとCPUアーキテクチャを自動判定し、ダウンロード・SHA256検証まで自動で行うスクリプトを用意しています。チェックサムが一致しない場合は一切実行されません。</p>
+            <pre class="cmd-block">curl -fLO https://raw.githubusercontent.com/kurageno8156-lgtm/blockwhiz/main/scripts/install-blockwhiz-linux.sh
+bash install-blockwhiz-linux.sh              # ポータブル版 → ~/BlockWhiz
+bash install-blockwhiz-linux.sh --appimage   # AppImage版 → ~/Applications
+bash install-blockwhiz-linux.sh --deb        # deb版（x64のみ・sudo実行前に内容を表示）</pre>
             <p>📄 <strong>SHA256チェックサム</strong>：各ファイルの <code>.sha256</code> を GitHub Release から取得できます（例: <a href="https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-linux-x64.AppImage.sha256">AppImage</a> / <a href="https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-linux-x64.deb.sha256">deb</a> / <a href="https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-linux-x64.tar.gz.sha256">tar.gz</a> / <a href="https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-linux-arm64.AppImage.sha256">ARM64 AppImage</a> / <a href="https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.8.0/BlockWhiz-1.8.0-linux-arm64.tar.gz.sha256">ARM64 tar.gz</a>）。</p>
           </details>
         </article>
