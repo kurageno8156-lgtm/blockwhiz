@@ -20,7 +20,9 @@ PWA 化の価値は「ホーム画面追加の見た目統一」と「Android �
 | ビューポート meta | ✅ `width=device-width, initial-scale=1.0` |
 | アイコン | ✅ icon-192.png / icon-512.png / app.ico |
 | Service Worker | ❌ 未実装（`sw.js` なし、`navigator.serviceWorker` 参照なし） |
-| apple-touch-icon / theme-color meta | ❌ 未実装 |
+| apple-touch-icon | ✅ 実装済み（`index.html` → `/icon-192.png`。推奨は180x180だが192pxも可） |
+| theme-color meta | ✅ 実装済み（`index.html` `#10b981`） |
+| apple-mobile-web-app-capable meta | ❌ 未実装（旧 `apple-mobile-web-app-capable`。現行は `mobile-web-app-capable` 推奨） |
 | モバイル向け CSS | ⚠️ `@media`/`max-width` は style.css に8箇所のみ。ダッシュボードのモバイル最適化は不十分な可能性 |
 | 認証 | ✅ ログイン画面 + セッション（PWAでもそのまま機能） |
 | リアルタイム | ✅ Socket.IO WebSocket（PWAの通信経路として問題なし） |
@@ -43,7 +45,8 @@ PWA 化の価値は「ホーム画面追加の見た目統一」と「Android �
 ## 段階的な実現案
 
 ### Phase A: 今すぐ可能（低コスト）
-- `apple-touch-icon`（180x180）と `theme-color`/`apple-mobile-web-app-capable` meta を index.html に追加
+- `apple-mobile-web-app-capable`（または `mobile-web-app-capable`）meta を index.html に追加
+- apple-touch-icon の180x180版を追加（現行は192pxを流用。iOS推奨サイズに合わせる）
 - 既存 manifest.json で Android Chrome のインストールプロンプトは概ね機能
 - モバイル CSS の点検・最適化（タッチターゲット・1列化）
 - **HTTPSなしでも「ホーム画面に追加」でアプリ風利用は可能**（iOS）
@@ -60,7 +63,7 @@ PWA 化の価値は「ホーム画面追加の見た目統一」と「Android �
 
 ## 推奨
 
-1. まず Phase A（meta タグ + モバイル CSS）を実施 — コスト小、即効性あり
+1. まず Phase A（capable meta + 180pxアイコン + モバイル CSS）を実施 — コスト小、即効性あり
 2. リモートアクセス（feat/remote-access）実機検証後に Phase B を判断
 3. HTTPS が用意できるまでは「PWA」ではなく「モバイル対応Webアプリ」
    として位置づけるのが正確
