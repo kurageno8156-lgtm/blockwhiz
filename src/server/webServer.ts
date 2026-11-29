@@ -19,6 +19,7 @@ import {
   getLocalUser, createLocalUser, verifyLocalPassword,
   upsertExternalIdentity, listExternalIdentities, getExternalIdentity,
 } from '../db.js';
+import { ensureEnvFilePath } from '../settingsEnv.js';
 import {
   INTEGRATION_PROVIDERS, getProvider, buildAuthorizeUrl, exchangeCode,
   generatePkce, generateState, encryptJson, decryptJson, summarizeAccount,
@@ -85,7 +86,7 @@ export class WebServer {
     botWrapper: MinecraftBot,
     agent: AutonomousAgent,
     port: number = 3000,
-    envPath: string = path.resolve(__dirname, '../../.env')
+    envPath: string = ensureEnvFilePath()
   ) {
     this.botWrapper = botWrapper;
     this.agent = agent;

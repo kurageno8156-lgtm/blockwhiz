@@ -1,9 +1,10 @@
 import dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { ensureEnvFilePath } from './settingsEnv.js';
 
-const configDirectory = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(configDirectory, '../.env') });
+// Portable/AppImage では永続領域（%LOCALAPPDATA%\CraftMate 等）を使い、
+// 旧 payload/.env があれば初回起動時に移行する。webServer.ts の
+// 設定読み書きと同一のパス解決を共有する。
+dotenv.config({ path: ensureEnvFilePath() });
 
 export interface BotConfig {
   // Minecraft Connection
