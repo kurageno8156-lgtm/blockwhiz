@@ -193,6 +193,8 @@ function sweepPayloadProcesses() {
 // いずれも「ユーザーが更新ボタンを押した後」のみ実行し、
 // ダウンロード・検証・適用の各段階で進捗を送信する。
 let activeUpdateAbort = null;
+let activeUpdateReader = null;
+let updateCancelRequested = false;
 
 function sendUpdateProgress(phase, percent, extra) {
   try {
@@ -235,10 +237,11 @@ async function downloadToFile(url, destPath, onProgress) {
   const total = Number(res.headers.get('content-length')) || 0;
   const out = fs.createWriteStream(destPath);
   const reader = res.body.getReader();
+  activeUpdateReader = reader;
   let received = 0;
   try {
     for (;;) {
-      if (activeUpdateAbort && activeUpdateAbort.aborted) {
+      if (updateCancelRequested || (activeUpdateAbort && activeUpdateAbort.aborted)) {
         try { await reader.cancel(); } catch (_) { }
         throw new Error('update-cancelled');
       }
@@ -249,6 +252,7 @@ async function downloadToFile(url, destPath, onProgress) {
       if (onProgress && total > 0) onProgress(received / total);
     }
   } finally {
+    activeUpdateReader = null;
     await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
   }
   return received;
@@ -505,16 +509,20 @@ async function applyDesktopUpdate(opts) {
 function registerUpdateIpc() {
   ipcMain.handle('craftmate:update:apply', async (_event, opts) => {
     activeUpdateAbort = new AbortController();
+    updateCancelRequested = false;
     try {
       return await applyDesktopUpdate(opts);
     } finally {
       activeUpdateAbort = null;
+      activeUpdateReader = null;
+      updateCancelRequested = false;
     }
   });
   ipcMain.handle('craftmate:update:cancel', () => {
-    if (activeUpdateAbort) {
-      activeUpdateAbort.abort();
-      activeUpdateAbort = null;
+    if (activeUpdateAbort || activeUpdateReader || updateCancelRequested) {
+      updateCancelRequested = true;
+      if (activeUpdateAbort) activeUpdateAbort.abort();
+      if (activeUpdateReader) { try { activeUpdateReader.cancel().catch(() => { }); } catch (_) { } }
       return { ok: true };
     }
     return { ok: false };
