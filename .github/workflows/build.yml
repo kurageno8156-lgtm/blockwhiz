@@ -227,13 +227,13 @@ jobs:
     # npm ci はそのプラットフォームのプリビルド（better-sqlite3 / sharp の
     # optionalDependencies）を取得するため、arm64 ランナー上で x64 payload を
     # 作るとネイティブモジュールが arm64 になり Intel Mac で動作しない。
-    # したがって x64 は Intel ランナー(macos-13)、arm64 は Apple Silicon
+    # したがって x64 は Intel ランナー(macos-15-intel)、arm64 は Apple Silicon
     # ランナー(macos-latest)でそれぞれビルドする。
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-13       # Intel (x64)
+          - runner: macos-15-intel       # Intel (x64)
             arch: x64
           - runner: macos-latest   # Apple Silicon (arm64)
             arch: arm64
