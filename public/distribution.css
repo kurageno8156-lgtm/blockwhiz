@@ -168,3 +168,29 @@
 .version-table a{color:#10b981}
 .badge-latest{display:inline-block;padding:1px 8px;border-radius:999px;background:rgba(16,185,129,.15);color:#34d399;font-size:10px;font-weight:700;vertical-align:middle}
 @media(max-width:640px){.version-table{min-width:560px}.version-table th,.version-table td{padding:7px 8px;font-size:11px}}
+
+/* 推奨ダウンロードパネル（デバイス/OS自動判定 + 手動切替） */
+.recommended-panel{max-width:1100px;margin:0 auto 26px;padding:20px 22px;border:1px solid rgba(16,185,129,.35);border-radius:14px;background:linear-gradient(180deg,rgba(16,185,129,.07),rgba(42,42,51,.5))}
+.rec-head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-start;justify-content:space-between}
+.rec-head-text{min-width:0}
+.rec-label{margin:0 0 4px;font:700 10px 'DM Sans',sans-serif;letter-spacing:.14em;color:#34d399}
+.rec-os{margin:0;font-size:15px;font-weight:700;color:#e4e4e7;overflow-wrap:anywhere}
+.os-switcher{display:flex;flex-wrap:wrap;gap:8px}
+.os-switcher button,.arch-switcher button{min-height:40px;padding:8px 14px;border:1px solid var(--border);border-radius:9px;background:rgba(255,255,255,.04);color:#d4d4d8;font:600 12px 'DM Sans',sans-serif;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+.os-switcher button:hover,.arch-switcher button:hover{border-color:rgba(16,185,129,.5)}
+.os-switcher button[aria-pressed="true"],.arch-switcher button[aria-pressed="true"]{border-color:rgba(16,185,129,.7);background:rgba(16,185,129,.15);color:#6ee7b7}
+.arch-switcher{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px;color:#a1a1aa;font-size:12px}
+.rec-links{display:grid;gap:10px;margin-top:16px}
+.rec-links .download-button{width:100%;min-height:58px}
+.rec-alt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+.rec-alt>span{color:#8f8f99;font-size:12px}
+.rec-alt a{color:#7dd3fc;font-size:12px;text-decoration:none}
+.rec-alt a:hover{text-decoration:underline}
+.rec-note{margin:12px 0 0;color:#8f8f99;font-size:12px;line-height:1.7}
+.rec-note-inline{margin:0;color:#c8c8cf;font-size:13px;line-height:1.8}
+@media(max-width:640px){
+  .recommended-panel{padding:16px 14px;margin-bottom:18px}
+  .os-switcher button,.arch-switcher button{min-height:44px;flex:1 1 calc(50% - 8px)}
+  .arch-switcher button{flex:0 1 auto;padding:8px 18px}
+  .rec-links .download-button{min-height:56px}
+}

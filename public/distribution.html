@@ -55,6 +55,22 @@
     <!-- プラットフォーム選択 -->
     <section class="info-section" id="platforms">
       <div class="section-heading"><p class="eyebrow">DOWNLOAD</p><h2>お使いのOSを選んでください</h2><p id="platform-detect-note">あなたの環境を自動判別して、おすすめのバージョンをハイライトしています。</p><p class="version-note" id="latest-version-note" hidden>現在の最新バージョン: <strong id="latest-version">—</strong></p></div>
+      <div class="recommended-panel" id="recommended-panel" hidden>
+        <div class="rec-head">
+          <div class="rec-head-text">
+            <p class="rec-label">検出した環境</p>
+            <p class="rec-os" id="rec-os-name">—</p>
+          </div>
+          <div class="os-switcher" id="os-switcher" role="group" aria-label="OSを手動で切り替え"></div>
+        </div>
+        <div class="arch-switcher" id="arch-switcher" hidden>
+          <span>CPUアーキテクチャ:</span>
+          <button type="button" data-arch="x64">x64</button>
+          <button type="button" data-arch="arm64">ARM64</button>
+        </div>
+        <div class="rec-links" id="rec-links"></div>
+        <p class="rec-note" id="rec-note"></p>
+      </div>
       <div class="platform-grid">
         <article class="platform-card" data-os="windows">
           <div class="platform-head"><span class="platform-icon" aria-hidden="true">🪟</span><div class="platform-title"><h3>Windows</h3><span class="badge badge-available">利用可能</span></div></div>
