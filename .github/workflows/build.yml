@@ -268,15 +268,27 @@ jobs:
             electron/dist-installer/*.deb.sha256
 
   # ============================================================
-  # macOS ビルド（準備中プレースホルダー）
-  # 必要な作業:
-  #   1. better-sqlite3 の macOS prebuilt 対応確認
-  #   2. C# Launcher の macOS 代替（Swift/スクリプト）
-  #   3. .app バンドル化 + hdiutil で .dmg 生成
-  #   4. 署名・公証（Developer ID + notarytool）
+  # macOS ビルド（x64 / arm64 の DMG、未署名）
+  # better-sqlite3 / sharp は darwin-x64 / darwin-arm64 のプリビルド対応済み。
+  # C# Launcher は使わず Node.js 直起動 + Electron ラッパー構成。
+  # 残タスク: 署名・公証（Developer ID + notarytool）→ Release 同梱判断。
   # ============================================================
   build-macos:
-    runs-on: macos-latest
+    # アーキテクチャごとにネイティブランナーでビルドする。
+    # npm ci はそのプラットフォームのプリビルド（better-sqlite3 / sharp の
+    # optionalDependencies）を取得するため、arm64 ランナー上で x64 payload を
+    # 作るとネイティブモジュールが arm64 になり Intel Mac で動作しない。
+    # したがって x64 は Intel ランナー(macos-15-intel)、arm64 は Apple Silicon
+    # ランナー(macos-latest)でそれぞれビルドする。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel       # Intel (x64)
+            arch: x64
+          - runner: macos-latest   # Apple Silicon (arm64)
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     # 手動実行（workflow_dispatch）のみ
     if: github.event_name == 'workflow_dispatch'
     steps:
@@ -286,23 +298,28 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      # arm64 (Apple Silicon) と x64 (Intel) の両方の .dmg を生成する。
       # payload はアーキ別に build-release.sh でステージングし、
       # electron-builder の extraResources (../craftmate-payload) に載せる。
-      - name: Build macOS payloads and DMGs (arm64 + x64)
+      - name: Build macOS payload and DMG (${{ matrix.arch }})
         shell: bash
         run: |
           set -e
           cd electron
           npm install --no-audit --no-fund
           cd ..
-          for ARCH in arm64 x64; do
-            echo "==> Building payload for darwin/$ARCH"
-            SKIP_PAYLOAD_COPY=0 bash build-release.sh "$(node -p "require('./package.json').version")" darwin "$ARCH"
-            (cd electron && npx electron-builder --mac dmg --${ARCH} \
-              -c.mac.identity=null)
-          done
+          bash build-release.sh "$(node -p "require('./package.json').version")" darwin "${{ matrix.arch }}"
+          (cd electron && npx electron-builder --mac dmg --${{ matrix.arch }} \
+            -c.mac.identity=null)
           ls -la electron/dist-installer/*.dmg
+
+      # 配布・検証用に DMG の SHA256 を生成する（未署名 DMG の改ざん検知用）
+      - name: Generate DMG SHA256 checksums
+        working-directory: electron/dist-installer
+        run: |
+          for f in *.dmg; do
+            [ -f "$f" ] || continue
+            shasum -a 256 "$f" > "$f.sha256"
+          done
 
       # DMG 内部検査: oauth-clients.json（Client Secret を含み得る）と
       # 実シークレットパターンが成果物に含まれないことを確認する。
@@ -334,8 +351,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: craftmate-macos
-          path: electron/dist-installer/*.dmg
+          name: craftmate-macos-${{ matrix.arch }}
+          path: electron/dist-installer/*.dmg*
 
   # ============================================================
   # Auth Server Docker イメージ検証（ローカルビルドのみ・push なし）
