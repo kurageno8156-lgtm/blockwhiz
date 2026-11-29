@@ -104,10 +104,10 @@ jobs:
           npx electron-builder --win nsis portable --x64
 
       # TODO(マルチアーキ):
-      #   - x86 (32bit) ビルド: csc /platform:x86 + 32bit Node 同梱
-      #   - ARM64 ビルド: csc /platform:anycpu + ARM64 Node 同梱
-      #   - 現状の Build-Release.ps1 は単一アーキ前提のため、
-      #     アーキ別に出力ディレクトリを分ける改修が必要。
+      #   - x86 (32bit): 非対応。better-sqlite3 に win32-ia32 プリビルドがなく、
+      #     ソースビルドには 32bit Node + 32bit MSVC ツールチェーンが必要で
+      #     CI での安定ビルドが困難なため対象外とする（docs/PORTABILITY.md 参照）。
+      #   - ARM64 は build-windows-arm64 ジョブ（windows-11-arm ランナー）で対応。
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -116,6 +116,57 @@ jobs:
           path: |
             release-artifacts/*
             electron/dist-installer/BlockWhiz-*
+          if-no-files-found: error
+
+  # ============================================================
+  # Windows ARM64 ビルド（Electron のみ）
+  # windows-11-arm ランナー上でネイティブに npm ci することで
+  # better-sqlite3 / sharp の win32-arm64 プリビルドが正しく解決される
+  # （x64 ランナーからのクロスでは sharp の optionalDependencies が
+  #   プラットフォームフィルタで欠落するため不可）。
+  # レガシー CraftMate_*（C#ランチャー系）は x64 専用のため対象外。
+  # Windows on ARM は x64 エミュレーションでも既存版が動作するが、
+  # こちらはネイティブ ARM64 バイナリ。
+  # ============================================================
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/esbuild/install.js
+        shell: bash
+
+      - name: TypeScript build
+        run: npm run build
+
+      - name: Stage Electron payload (win32/arm64)
+        shell: bash
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" win32 arm64
+
+      - name: Build Electron app (NSIS + portable, arm64)
+        working-directory: electron
+        # Windows ランナーの既定シェルは pwsh。`-c.*` の bash 行継続を使うため bash を明示。
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npx electron-builder --win nsis portable --arm64 \
+            -c.nsis.artifactName='BlockWhiz-Setup-${version}-win-arm64.${ext}' \
+            -c.portable.artifactName='BlockWhiz-${version}-win-arm64-portable.${ext}'
+
+      - name: Upload Windows ARM64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: craftmate-windows-arm64
+          path: electron/dist-installer/BlockWhiz-*
           if-no-files-found: error
 
   # ============================================================
