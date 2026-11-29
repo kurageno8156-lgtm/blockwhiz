@@ -7,12 +7,12 @@
 | OS | アーキテクチャ | 配布形式 | 状態 | 備考 |
 |---|---|---|---|---|
 | Windows | x64 | NSIS Setup / portable exe | ✅ リリース済み (v1.7.0〜) | コード署名は未設定（SmartScreen警告あり） |
-| Windows | ARM64 | NSIS Setup / portable exe | 🔨 CIビルド対応（`build-windows-arm64` ジョブ） | ネイティブ ARM64 バイナリ。Windows on ARM の x64 エミュレーションとは別物。リリース同梱は未定 |
+| Windows | ARM64 | NSIS Setup / portable exe | 🔨 CIビルド検証済み（`build-windows-arm64`、run 46240044088） | ネイティブ ARM64（win-arm64 Electron/Node/ネイティブモジュールをCIログで確認）。Windows on ARM の x64 エミュレーションとは別物。実機インストール・起動は未検証。Release 同梱は未定 |
 | Windows | x86 (32bit) | — | ❌ 非対応 | 下記「Windows x86 を非対応とする理由」参照 |
 | Linux | x64 | AppImage / deb / tar.gz | ✅ リリース済み (v1.8.0〜) | deb は x64 のみ |
 | Linux | ARM64 | AppImage / tar.gz | ✅ リリース済み (v1.8.0〜) | deb なし（fpm が x86_64 バイナリのため） |
-| macOS | ARM64 (Apple Silicon) | DMG（未署名） | 🔨 CIビルド対応（`build-macos` ジョブ） | 署名・公証なし。Gatekeeper 警告あり |
-| macOS | x64 (Intel) | DMG（未署名） | 🔨 CIビルド対応（`build-macos` ジョブ） | 同上 |
+| macOS | ARM64 (Apple Silicon) | DMG（未署名） | 🔨 CIビルド検証済み（`build-macos` arm64 レグ、run 46240071244） | 署名・公証なし。Gatekeeper 警告あり。DMG内 craftmate-node/sharp の Mach-O cputype=ARM64 確認済み。実機起動は未検証 |
+| macOS | x64 (Intel) | DMG（未署名） | 🔨 CIビルド検証済み（`build-macos` x64 レグ macos-15-intel、run 46240071244） | 同上。cputype=x86_64 確認済み。実機起動は未検証 |
 | Android | ARM64 | APK（検討中） | 📋 設計のみ | `docs/android.md` 参照。Mineflayer は MCPE 非対応のため別プロトコル設計が必要 |
 | iOS / iPadOS | ARM64 | App Store / TestFlight（検討中） | 📋 設計のみ | `docs/ios.md` 参照。Apple Developer 登録・署名・実機テストが前提 |
 
