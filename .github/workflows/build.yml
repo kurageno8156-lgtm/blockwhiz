@@ -154,6 +154,8 @@ jobs:
 
       - name: Build Electron app (NSIS + portable, arm64)
         working-directory: electron
+        # Windows ランナーの既定シェルは pwsh。`-c.*` の bash 行継続を使うため bash を明示。
+        shell: bash
         run: |
           npm ci --no-audit --no-fund
           npx electron-builder --win nsis portable --arm64 \
