@@ -11,14 +11,24 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build (e.g. 1.7.0)'
+        description: 'Version to build (e.g. 1.8.0)'
         required: true
-        default: '1.7.0'
+        default: '1.8.0'
       publish_release:
         description: 'Create/update a GitHub Release with the built assets (explicit opt-in; leave false for verification builds)'
         required: false
         type: boolean
         default: false
+      verify_linux:
+        description: 'Run Linux runtime verification against artifacts from a previous run (v1.8.0 pre-release check)'
+        required: false
+        type: boolean
+        default: false
+      verify_artifacts_run:
+        description: 'Run ID to download Linux artifacts from when verify_linux=true'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -80,6 +90,19 @@ jobs:
           # Build-Release.ps1 のバージョンは package.json を正とするため -Version は渡さない。
           .\installer\Build-Release.ps1 -OutputDirectory "${{ github.workspace }}\release-artifacts"
 
+      # Electron デスクトップアプリ（NSISインストーラー + portable）
+      # v1.8.0 以降の正式 Windows リリース対象。craftmate-payload を
+      # build-release.sh でステージングしてから electron-builder を実行する。
+      - name: Stage Electron payload (win32/x64)
+        shell: bash
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" win32 x64
+
+      - name: Build Electron app (NSIS + portable, x64)
+        working-directory: electron
+        run: |
+          npm ci --no-audit --no-fund
+          npx electron-builder --win nsis portable --x64
+
       # TODO(マルチアーキ):
       #   - x86 (32bit) ビルド: csc /platform:x86 + 32bit Node 同梱
       #   - ARM64 ビルド: csc /platform:anycpu + ARM64 Node 同梱
@@ -90,7 +113,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: craftmate-windows-x64
-          path: release-artifacts/*
+          path: |
+            release-artifacts/*
+            electron/dist-installer/BlockWhiz-*
           if-no-files-found: error
 
   # ============================================================
@@ -359,9 +384,9 @@ jobs:
   # ============================================================
   # リリース（タグ push 時のみ）
   # 命名規則メモ:
-  #   - Windows 単体: v1.7.0（現行通り）
-  #   - OS 別リリース: v1.7.0-linux / v1.7.0-macos / v1.7.0-android
-  #   - 全OS同時: v1.7.0 に全アセット同梱も可
+  #   - Windows + Linux 同時: v1.8.0（現行の正式対象）
+  #   - OS 別リリース: v1.8.0-linux / v1.8.0-macos（macOS は署名・公証完了後）
+  #   - 全OS同時: v1.8.0 に全アセット同梱も可
   # ============================================================
   release:
     # Windows x64 + Linux x64/ARM64 の全対象ビルド成果物を GitHub Release に添付する。
@@ -380,13 +405,16 @@ jobs:
           merge-multiple: false
 
       # 必須成果物が揃っていない場合は Release を作成せずジョブを失敗させる。
+      # v1.8.0 の正式リリース対象:
+      #   Windows: BlockWhiz-Setup-*-win-x64.exe / BlockWhiz-*-win-x64-portable.exe
+      #   Linux:   BlockWhiz-*-linux-{x64,arm64}.tar.gz(+sha256) / AppImage(+sha256) / x64のみdeb(+sha256)
+      # レガシー CraftMate_* 資産（app_payload.zip 等）はリリース対象外。
       - name: Verify required assets exist
         run: |
           set -e
-          WIN=artifacts/craftmate-windows-x64
-          for f in app_payload.zip CraftMate_Setup.exe CraftMate_Setup.zip CraftMate_Updater.exe Uninstall.exe CraftMate_ScreenViewer.exe; do
-            if [ ! -f "$WIN/$f" ]; then echo "MISSING: $WIN/$f"; exit 1; fi
-          done
+          WIN=artifacts/craftmate-windows-x64/electron/dist-installer
+          if ! compgen -G "$WIN/BlockWhiz-Setup-*-win-x64.exe" >/dev/null; then echo "MISSING: windows NSIS installer"; exit 1; fi
+          if ! compgen -G "$WIN/BlockWhiz-*-win-x64-portable.exe" >/dev/null; then echo "MISSING: windows portable"; exit 1; fi
           for d in craftmate-linux-x64 craftmate-linux-arm64; do
             if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz" >/dev/null; then echo "MISSING: $d versioned tarball"; exit 1; fi
             if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz.sha256" >/dev/null; then echo "MISSING: $d versioned tarball .sha256"; exit 1; fi
@@ -407,9 +435,185 @@ jobs:
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "BlockWhiz $TAG" --notes "BlockWhiz $TAG"
           fi
-          # Windows x64（6ファイル・フラット構成）と Linux x64/ARM64 を添付する。
-          # craftmate-macos はリリース対象外のため含めない。
-          find artifacts/craftmate-windows-x64 artifacts/craftmate-linux-x64 artifacts/craftmate-linux-arm64 -type f | sort | while read -r f; do
+          # v1.8.0 正式対象のみ添付する:
+          #   - Windows Electron: BlockWhiz-Setup-*-win-x64.exe, BlockWhiz-*-win-x64-portable.exe
+          #   - Linux: BlockWhiz-*-linux-*.tar.gz(+sha256), AppImage/deb(+sha256)
+          # レガシー CraftMate_* 資産・*.blockmap・macOS artifact は含めない。
+          {
+            find artifacts/craftmate-windows-x64/electron/dist-installer -maxdepth 1 -type f -name 'BlockWhiz-*'
+            for d in craftmate-linux-x64 craftmate-linux-arm64; do
+              find "artifacts/$d" -maxdepth 1 -type f -name 'BlockWhiz-*.tar.gz*'
+              find "artifacts/$d/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            done
+          } | grep -v '\.blockmap$' | sort | while read -r f; do
             echo "Uploading $f"
             gh release upload "$TAG" "$f" -R "$REPO" --clobber
           done
+
+  # ============================================================
+  # Linux ランタイム検証（v1.8.0 リリース前チェック・一時的）
+  # verify_linux=true の場合のみ実行。指定 run の Linux 成果物を
+  # ダウンロードし、AppImage / deb / tarball を実際に起動して
+  # /api/version とローカル認証を確認する。Release には関与しない。
+  # ============================================================
+  verify-linux-x64:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux == true
+    steps:
+      - name: Download Linux x64 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download "${{ inputs.verify_artifacts_run }}" -n craftmate-linux-x64 -D artifacts/lx64 -R "${{ github.repository }}"
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            xvfb xauth curl jq
+
+      - name: Verify portable tarball (x64)
+        run: |
+          set -e
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/lx64/BlockWhiz-1.8.0-linux-x64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-x64
+          grep '"version": "1.8.0"' package.json
+          ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci01","password":"WrongPass999"}' | grep -q 401
+          kill $SERVER_PID 2>/dev/null || true
+          echo "TARBALL X64: PASS"
+
+      - name: Verify AppImage (x64)
+        run: |
+          set -e
+          cd artifacts/lx64/electron/dist-installer
+          chmod +x BlockWhiz-1.8.0-linux-x64.AppImage
+          # CIコンテナでは unprivileged userns が無効で setuid sandbox が使えないため
+          # 検証時のみ --no-sandbox を付与（実機デスクトップでは userns sandbox が使われる）
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-x64.AppImage --no-sandbox > /tmp/bw-appimage.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "x64"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f 'BlockWhiz-1.8.0-linux-x64.AppImage' 2>/dev/null || true
+          pkill -f 'craftmate-desktop' 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          sleep 1
+          echo "APPIMAGE X64: PASS"
+
+      - name: Dump AppImage log on failure (x64)
+        if: failure()
+        run: tail -120 /tmp/bw-appimage.log || true
+
+      - name: Verify deb package (x64)
+        if: always()
+        run: |
+          set -e
+          cd artifacts/lx64/electron/dist-installer
+          sudo apt-get install -y ./BlockWhiz-1.8.0-linux-x64.deb
+          # Electronアプリ本体は /opt/BlockWhiz/craftmate-desktop
+          # （resources/payload/craftmate-node は同梱Nodeランタイムで別物）
+          BIN=$(find /opt /usr -type f -perm -u+x 2>/dev/null | grep -iE '/(blockwhiz|craftmate-desktop)$' | head -1)
+          [ -n "$BIN" ] || { echo "ERROR: installed binary not found"; dpkg -l | grep -iE 'blockwhiz|craftmate'; find /opt -type f | head -20; exit 1; }
+          echo "Installed binary: $BIN"
+          ls -la /opt/BlockWhiz/craftmate-desktop /opt/BlockWhiz/resources/payload/craftmate-node
+          /opt/BlockWhiz/resources/payload/craftmate-node --version || echo "craftmate-node --version FAILED"
+          xvfb-run -a "$BIN" --no-sandbox > /tmp/bw-deb.log 2>&1 &
+          OK=0
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:3000/api/version > /tmp/bw-deb-version.json 2>/dev/null; then OK=1; break; fi
+            sleep 2
+          done
+          echo "=== deb app log (tail) ==="; tail -60 /tmp/bw-deb.log || true
+          echo "=== CraftMate_server.log (tail) ==="; tail -40 /tmp/CraftMate_server.log 2>/dev/null || true
+          [ "$OK" = 1 ] || { echo "SERVER DID NOT START"; exit 1; }
+          cat /tmp/bw-deb-version.json | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci03","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f "$BIN" 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          echo "DEB X64: PASS"
+
+      - name: Dump deb log on failure (x64)
+        if: failure()
+        run: tail -120 /tmp/bw-deb.log || true
+
+  verify-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux == true
+    steps:
+      - name: Download Linux arm64 artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download "${{ inputs.verify_artifacts_run }}" -n craftmate-linux-arm64 -D artifacts/larm64 -R "${{ github.repository }}"
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            xvfb xauth curl jq
+
+      - name: Verify portable tarball (arm64)
+        run: |
+          set -e
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/larm64/BlockWhiz-1.8.0-linux-arm64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-arm64
+          grep '"version": "1.8.0"' package.json
+          ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci04","password":"TestPass123!"}' | jq -e '.success == true'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci04","password":"TestPass123!"}' | jq -e '.success == true'
+          kill $SERVER_PID 2>/dev/null || true
+          echo "TARBALL ARM64: PASS"
+
+      - name: Verify AppImage (arm64)
+        run: |
+          set -e
+          cd artifacts/larm64/electron/dist-installer
+          chmod +x BlockWhiz-1.8.0-linux-arm64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-arm64.AppImage --no-sandbox > /tmp/bw-appimage-arm64.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
+          echo
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "arm64"'
+          curl -s -X POST http://127.0.0.1:3000/api/auth/register \
+            -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
+            -d '{"username":"bwci05","password":"TestPass123!"}' | jq -e '.success == true'
+          pkill -f 'BlockWhiz-1.8.0-linux-arm64.AppImage' 2>/dev/null || true
+          pkill -f 'craftmate-desktop' 2>/dev/null || true
+          sleep 2; pkill -f craftmate-node 2>/dev/null || true
+          sleep 1
+          echo "APPIMAGE ARM64: PASS"
+
+      - name: Dump AppImage log on failure (arm64)
+        if: failure()
+        run: tail -120 /tmp/bw-appimage-arm64.log || true
