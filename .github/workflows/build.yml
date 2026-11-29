@@ -404,26 +404,56 @@ jobs:
           pattern: craftmate-*
           merge-multiple: false
 
-      # 必須成果物が揃っていない場合は Release を作成せずジョブを失敗させる。
-      # v1.8.0 の正式リリース対象:
-      #   Windows: BlockWhiz-Setup-*-win-x64.exe / BlockWhiz-*-win-x64-portable.exe
-      #   Linux:   BlockWhiz-*-linux-{x64,arm64}.tar.gz(+sha256) / AppImage(+sha256) / x64のみdeb(+sha256)
-      # レガシー CraftMate_* 資産（app_payload.zip 等）はリリース対象外。
-      - name: Verify required assets exist
+      # 必須成果物を明示的に列挙して存在確認し、許可リスト外の
+      # BlockWhiz-* ファイルが存在する場合も失敗させる。
+      # v1.8.0 の正式リリース対象は以下の12ファイルのみ:
+      #   Windows: BlockWhiz-Setup-{v}-win-x64.exe / BlockWhiz-{v}-win-x64-portable.exe
+      #   Linux x64: tar.gz(+sha256) / AppImage(+sha256) / deb(+sha256)
+      #   Linux arm64: tar.gz(+sha256) / AppImage(+sha256)
+      # レガシー CraftMate_* 資産（app_payload.zip 等）・*.blockmap・
+      # macOS artifact はリリース対象外。
+      - name: Select and verify release assets
         run: |
-          set -e
+          set -euo pipefail
+          VERSION="${{ inputs.version }}"
           WIN=artifacts/craftmate-windows-x64/electron/dist-installer
-          if ! compgen -G "$WIN/BlockWhiz-Setup-*-win-x64.exe" >/dev/null; then echo "MISSING: windows NSIS installer"; exit 1; fi
-          if ! compgen -G "$WIN/BlockWhiz-*-win-x64-portable.exe" >/dev/null; then echo "MISSING: windows portable"; exit 1; fi
-          for d in craftmate-linux-x64 craftmate-linux-arm64; do
-            if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz" >/dev/null; then echo "MISSING: $d versioned tarball"; exit 1; fi
-            if ! compgen -G "artifacts/$d/BlockWhiz-*-linux-*.tar.gz.sha256" >/dev/null; then echo "MISSING: $d versioned tarball .sha256"; exit 1; fi
-            if ! compgen -G "artifacts/$d/electron/dist-installer/*.AppImage" >/dev/null; then echo "MISSING: $d AppImage"; exit 1; fi
-            if ! compgen -G "artifacts/$d/electron/dist-installer/*.AppImage.sha256" >/dev/null; then echo "MISSING: $d AppImage.sha256"; exit 1; fi
-          done
-          if ! compgen -G "artifacts/craftmate-linux-x64/electron/dist-installer/*.deb" >/dev/null; then echo "MISSING: linux-x64 deb"; exit 1; fi
-          if ! compgen -G "artifacts/craftmate-linux-x64/electron/dist-installer/*.deb.sha256" >/dev/null; then echo "MISSING: linux-x64 deb.sha256"; exit 1; fi
-          echo "All required release assets are present."
+          LX=artifacts/craftmate-linux-x64
+          LA=artifacts/craftmate-linux-arm64
+          LIST=/tmp/release-assets.txt
+          : > "$LIST"
+          add() {
+            if [ ! -f "$1" ]; then echo "MISSING: $1"; exit 1; fi
+            echo "$1" >> "$LIST"
+          }
+          add "$WIN/BlockWhiz-Setup-${VERSION}-win-x64.exe"
+          add "$WIN/BlockWhiz-${VERSION}-win-x64-portable.exe"
+          add "$LX/BlockWhiz-${VERSION}-linux-x64.tar.gz"
+          add "$LX/BlockWhiz-${VERSION}-linux-x64.tar.gz.sha256"
+          add "$LX/electron/dist-installer/BlockWhiz-${VERSION}-linux-x64.AppImage"
+          add "$LX/electron/dist-installer/BlockWhiz-${VERSION}-linux-x64.AppImage.sha256"
+          add "$LX/electron/dist-installer/BlockWhiz-${VERSION}-linux-x64.deb"
+          add "$LX/electron/dist-installer/BlockWhiz-${VERSION}-linux-x64.deb.sha256"
+          add "$LA/BlockWhiz-${VERSION}-linux-arm64.tar.gz"
+          add "$LA/BlockWhiz-${VERSION}-linux-arm64.tar.gz.sha256"
+          add "$LA/electron/dist-installer/BlockWhiz-${VERSION}-linux-arm64.AppImage"
+          add "$LA/electron/dist-installer/BlockWhiz-${VERSION}-linux-arm64.AppImage.sha256"
+          COUNT=$(wc -l < "$LIST")
+          if [ "$COUNT" -ne 12 ]; then echo "Expected 12 release assets, got $COUNT"; exit 1; fi
+          # 許可リスト外の BlockWhiz-* が紛れていないか検査（.blockmap はアップロード対象外のため除外）
+          {
+            find "$WIN" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            find "$LX" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            find "$LX/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            find "$LA" -maxdepth 1 -type f -name 'BlockWhiz-*'
+            find "$LA/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
+          } | grep -v '\.blockmap$' | sort > /tmp/release-assets-found.txt
+          sort "$LIST" > /tmp/release-assets-expected.txt
+          EXTRA=$(comm -13 /tmp/release-assets-expected.txt /tmp/release-assets-found.txt || true)
+          if [ -n "$EXTRA" ]; then
+            echo "UNEXPECTED release assets found:"; echo "$EXTRA"; exit 1
+          fi
+          echo "Release asset selection verified: exactly 12 files."
+          cat "$LIST"
 
       - name: Upload assets to GitHub Release
         env:
@@ -435,20 +465,12 @@ jobs:
           if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "BlockWhiz $TAG" --notes "BlockWhiz $TAG"
           fi
-          # v1.8.0 正式対象のみ添付する:
-          #   - Windows Electron: BlockWhiz-Setup-*-win-x64.exe, BlockWhiz-*-win-x64-portable.exe
-          #   - Linux: BlockWhiz-*-linux-*.tar.gz(+sha256), AppImage/deb(+sha256)
-          # レガシー CraftMate_* 資産・*.blockmap・macOS artifact は含めない。
-          {
-            find artifacts/craftmate-windows-x64/electron/dist-installer -maxdepth 1 -type f -name 'BlockWhiz-*'
-            for d in craftmate-linux-x64 craftmate-linux-arm64; do
-              find "artifacts/$d" -maxdepth 1 -type f -name 'BlockWhiz-*.tar.gz*'
-              find "artifacts/$d/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
-            done
-          } | grep -v '\.blockmap$' | sort | while read -r f; do
+          # アップロード対象は前ステップの明示的許可リスト（12ファイル）のみ。
+          # レガシー CraftMate_* 資産・*.blockmap・macOS artifact は含まれない。
+          while IFS= read -r f; do
             echo "Uploading $f"
             gh release upload "$TAG" "$f" -R "$REPO" --clobber
-          done
+          done < /tmp/release-assets.txt
 
   # ============================================================
   # Linux ランタイム検証（v1.8.0 リリース前チェック・一時的）
