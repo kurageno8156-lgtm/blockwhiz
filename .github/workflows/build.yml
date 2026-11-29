@@ -159,7 +159,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx electron-builder --win nsis portable --arm64 \
-            -c.nsis.artifactName='BlockWhiz-${version}-win-arm64.${ext}' \
+            -c.nsis.artifactName='BlockWhiz-Setup-${version}-win-arm64.${ext}' \
             -c.portable.artifactName='BlockWhiz-${version}-win-arm64-portable.${ext}'
 
       - name: Upload Windows ARM64 artifacts
