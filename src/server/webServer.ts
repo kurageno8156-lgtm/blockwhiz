@@ -435,7 +435,7 @@ export class WebServer {
         if (!r.__jsonBodyDone) {
           if (Date.now() - startedAt > 10000) {
             clearInterval(poll);
-            console.error('[Web] Request body timed out (possible wedged state):', req.method, req.url,
+            console.error('[Web] Request body timed out (possible wedged state):', req.method, req.path,
               `bytes=${r.__jsonBodyBytes} flowing=${req.readableFlowing} ended=${req.readableEnded} complete=${req.complete}`);
             try { res.status(408).json({ error: 'Request body timed out. The server is unresponsive and will restart automatically.', code: 'BODY_TIMEOUT' }); } catch { }
             try { req.resume(); } catch { }
@@ -458,7 +458,7 @@ export class WebServer {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      console.error('[Web] Request body timed out (fallback path):', req.method, req.url);
+      console.error('[Web] Request body timed out (fallback path):', req.method, req.path);
       try {
         res.status(408).json({ error: 'Request body timed out. The server is unresponsive and will restart automatically.', code: 'BODY_TIMEOUT' });
       } catch { }
@@ -588,17 +588,50 @@ export class WebServer {
     (req as express.Request & { remoteAuthed?: boolean }).remoteAuthed = true;
     const cookie = String(req.headers.cookie || '');
     if (!/(?:^|;\s*)bw_remote=/.test(cookie)) {
-      // SameSite=Strict でクロスサイト送信を抑止。HttpOnly は付けない:
-      // socket.io の WebSocket ハンドシェイクはブラウザが Cookie を自動送信するが、
-      // サーバー側で Cookie を検証するため JS からの読み取りは不要。
-      res.setHeader('Set-Cookie', `bw_remote=${encodeURIComponent(this.remoteToken)}; Path=/; SameSite=Strict`);
+      // SameSite=Strict でクロスサイト送信を抑止。HttpOnly を付けても
+      // ブラウザは WebSocket ハンドシェイクを含む全リクエストで Cookie を
+      // 送信する（JS からの読み取りだけが禁止される）ため、Socket.IO 認証は
+      // 影響を受けない。XSS 時のトークン窃取を防ぐため HttpOnly を付与する。
+      res.setHeader('Set-Cookie', `bw_remote=${encodeURIComponent(this.remoteToken)}; Path=/; SameSite=Strict; HttpOnly`);
+    }
+    // ?token= 付きのページ遷移（GET）は、Cookie 発行後にトークンを除いた
+    // URL へ 303 リダイレクトする。ブラウザ履歴・Referer・共有 URL に
+    // トークンが残るのを防ぐ。/api/* と /socket.io/* は fetch/WS クライアントが
+    // ?token= を使う正規経路なのでリダイレクトしない。
+    if (req.method === 'GET' && this.hasQueryToken(req) && this.isPageNavigation(req)) {
+      res.redirect(303, this.urlWithoutQueryToken(req));
+      return;
     }
     next();
   }
 
+  /** URL クエリに token パラメータが存在するか */
+  private hasQueryToken(req: express.Request): boolean {
+    const q = req.query && (req.query as Record<string, unknown>).token;
+    return typeof q === 'string' && q.length > 0;
+  }
+
+  /** ページ遷移対象か（API・Socket.IO はリダイレクトしない） */
+  private isPageNavigation(req: express.Request): boolean {
+    const p = req.path || '/';
+    return !p.startsWith('/api') && !p.startsWith('/socket.io');
+  }
+
+  /** クエリから token パラメータだけを除いた相対 URL を返す */
+  private urlWithoutQueryToken(req: express.Request): string {
+    try {
+      const u = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+      u.searchParams.delete('token');
+      return u.pathname + u.search;
+    } catch {
+      return req.path || '/';
+    }
+  }
+
   private isLocalUpdateRequest(req: express.Request, requireToken: boolean): boolean {
     const reject = (reason: string): boolean => {
-      this.debugLog(`isLocalUpdateRequest rejected (${req.method} ${req.url}): ${reason}` +
+      // req.path を使いクエリ文字列（?token= 等の秘密値）をログに残さない
+      this.debugLog(`isLocalUpdateRequest rejected (${req.method} ${req.path}): ${reason}` +
         ` remote=${req.socket.remoteAddress} host=${req.headers.host} origin=${req.headers.origin || '-'} referer=${req.headers.referer || '-'} sec-fetch-site=${req.headers['sec-fetch-site'] || '-'} auth=${req.headers.authorization ? 'present' : 'missing'}`);
       return false;
     };
@@ -642,7 +675,7 @@ export class WebServer {
     // ならないため、他サイトからの悪用は防げる）。
     const sfs = String(req.headers['sec-fetch-site'] || '');
     if (sfs === 'same-origin' || sfs === 'none') {
-      this.debugLog(`isLocalUpdateRequest: token missing/invalid but allowing same-origin browser request (${req.method} ${req.url})`);
+      this.debugLog(`isLocalUpdateRequest: token missing/invalid but allowing same-origin browser request (${req.method} ${req.path})`);
       return true;
     }
     return reject('invalid or missing bearer token');
