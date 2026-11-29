@@ -319,7 +319,7 @@ function detectUpdateMode() {
 // ---------- Windows ヘルパースクリプト ----------
 // 実行中の exe/AppImage は上書きできないため、このプロセスの終了を
 // 待ってから置換/インストールする cmd バッチを生成する。
-function writeWindowsUpdateScript(actions) {
+function writeWindowsUpdateScript(actions, relaunchExe) {
   const scriptPath = path.join(os.tmpdir(), `craftmate-update-${process.pid}-${Date.now()}.cmd`);
   const lines = [
     '@echo off',
@@ -328,11 +328,18 @@ function writeWindowsUpdateScript(actions) {
     // 言語非依存の PowerShell Wait-Process で終了を待つ
     // （PIDが既に無ければ即時復帰、実行中なら終了までブロック）。
     'powershell -NoProfile -Command "Wait-Process -Id %CM_PID% -ErrorAction SilentlyContinue"',
-    // killServer の SIGKILL フォールバック(3s)をカバーする待機。
-    // サーバー子プロセスが完全に終了するまでインストーラーを始めない
+    // killServer の SIGKILL フォールバック(3s)をカバーしつつ、
+    // サーバー子プロセスがポートを解放するまで能動的に待機する
     // （payload 内 DLL のロックによるインストール失敗を防ぐ）。
-    'ping -n 8 127.0.0.1 >nul',
+    // 60秒待っても解放されない場合は更新を中止し旧アプリを再起動する
+    // （旧 exe/AppImage は未置換のため安全に起動できる）。
+    'powershell -NoProfile -Command "$d=(Get-Date).AddSeconds(60); $ok=$false; while((Get-Date)-lt $d){ try{ $c=New-Object Net.Sockets.TcpClient; $c.Connect(\'127.0.0.1\',3000); $c.Close(); Start-Sleep -Milliseconds 400 }catch{ $ok=$true; break } }; if($ok){exit 0}else{exit 1}"',
+    'if errorlevel 1 goto cm_server_busy',
     ...actions,
+    'goto cm_done',
+    ':cm_server_busy',
+    'start "" ' + q(relaunchExe || process.execPath),
+    ':cm_done',
     // バッチ自身を削除（goto トリックでハンドルを解放してから削除）
     '(goto) 2>nul & del "%~f0"',
     '',
