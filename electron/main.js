@@ -234,6 +234,18 @@ async function downloadToFile(url, destPath, onProgress) {
   if (!res.ok || !res.body) {
     throw new Error('download failed: HTTP ' + res.status);
   }
+  // リダイレクト後の最終URLも公式GitHubホストか検証する
+  // （github.com → *.githubusercontent.com への正規リダイレクトは許可）。
+  try {
+    const finalUrl = res.url || url;
+    const h = new URL(finalUrl).hostname.toLowerCase();
+    const okHost = h === 'github.com' || h === 'www.github.com' ||
+      h === 'github.githubassets.com' || h.endsWith('.githubusercontent.com');
+    if (!okHost) throw new Error('redirected download host is not an official GitHub host: ' + h);
+  } catch (e) {
+    if (e && e.message && e.message.startsWith('redirected download host')) throw e;
+    // URL parse失敗時はフェッチ自体が失敗しているはずなので握りつぶす
+  }
   const total = Number(res.headers.get('content-length')) || 0;
   const out = fs.createWriteStream(destPath);
   const reader = res.body.getReader();
@@ -316,7 +328,10 @@ function writeWindowsUpdateScript(actions) {
     // 言語非依存の PowerShell Wait-Process で終了を待つ
     // （PIDが既に無ければ即時復帰、実行中なら終了までブロック）。
     'powershell -NoProfile -Command "Wait-Process -Id %CM_PID% -ErrorAction SilentlyContinue"',
-    'ping -n 3 127.0.0.1 >nul',
+    // killServer の SIGKILL フォールバック(3s)をカバーする待機。
+    // サーバー子プロセスが完全に終了するまでインストーラーを始めない
+    // （payload 内 DLL のロックによるインストール失敗を防ぐ）。
+    'ping -n 8 127.0.0.1 >nul',
     ...actions,
     // バッチ自身を削除（goto トリックでハンドルを解放してから削除）
     '(goto) 2>nul & del "%~f0"',
@@ -412,11 +427,35 @@ async function applyNsisUpdate(opts) {
     }
     sendUpdateProgress('replace', 0);
 
-    const scriptPath = writeWindowsUpdateScript([
+    // .env（設定・APIキー）は resources/payload/.env＝インストール先内にある。
+    // NSIS の上書きインストールで削除される可能性があるため、終了前に
+    // %TEMP% へ退避し、インストール完了後に復元する。
+    const envFile = path.join(process.resourcesPath || '', 'payload', '.env');
+    const envBackup = path.join(os.tmpdir(), `craftmate-env-backup-${process.pid}`);
+    let envBackedUp = false;
+    try {
+      if (fs.existsSync(envFile)) {
+        fs.copyFileSync(envFile, envBackup);
+        envBackedUp = true;
+      }
+    } catch (e) {
+      console.warn('[CraftMate] .env backup for update failed:', e && e.message);
+    }
+
+    const actions = [
       'start "" /wait ' + q(setupPath) + ' /S',
+    ];
+    if (envBackedUp) {
+      actions.push('if not exist ' + q(path.dirname(envFile)) + ' mkdir ' + q(path.dirname(envFile)));
+      actions.push('copy /Y ' + q(envBackup) + ' ' + q(envFile) + ' >nul');
+    }
+    actions.push(
       'start "" ' + q(process.execPath),
       'del ' + q(setupPath) + ' 2>nul',
-    ]);
+    );
+    if (envBackedUp) actions.push('del ' + q(envBackup) + ' 2>nul');
+
+    const scriptPath = writeWindowsUpdateScript(actions);
     spawnDetached(scriptPath);
     setTimeout(() => { app.exit(0); }, 800);
     return { ok: true };
