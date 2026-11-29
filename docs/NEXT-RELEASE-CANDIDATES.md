@@ -27,10 +27,10 @@ main ブランチの workflow_dispatch ビルド run `46243056844`（publish_rel
 
 | 成果物 | アーキ | 状態 | リリース同梱の前提条件 |
 |---|---|---|---|
-| `BlockWhiz-Setup-{v}-win-arm64.exe` | Windows ARM64 ネイティブ | ✅ CIビルド成功（run 46240044088/46243056844、win-arm64 Electron+Node+モジュール確認済み） | 実機 ARM64 Windows でのインストール・起動・ログイン検証が未了。署名なし（x64と同じ SmartScreen 状況） |
-| `BlockWhiz-{v}-win-arm64-portable.exe` | 同上 | ✅ 同上 | 同上 |
-| `BlockWhiz-macos-{v}-arm64.dmg` (+.sha256) | macOS Apple Silicon | ✅ CIビルド成功・Mach-O cputype=ARM64 確認済み | **未署名** → Gatekeeper 警告の回避手順を配布ページに明記すること。実機 macOS での起動未検証 |
-| `BlockWhiz-macos-{v}-x64.dmg` (+.sha256) | macOS Intel | ✅ CIビルド成功・cputype=x86_64 確認済み | 同上 |
+| `BlockWhiz-Setup-{v}-win-arm64.exe` | Windows ARM64 ネイティブ | ✅ CIビルド成功・実測値: 181,579,168B / sha256 `2049d49f4b8134559c064dad2516e0ccaa661b0477ee1d08cdf1917c94de7b0e`（run 46243056844） | 実機 ARM64 Windows でのインストール・起動・ログイン検証が未了。署名なし（x64と同じ SmartScreen 状況） |
+| `BlockWhiz-{v}-win-arm64-portable.exe` | 同上 | ✅ 実測値: 181,369,583B / sha256 `0c66a4934ff20dad798a13461b8bf882257f8cb0fa9faccfc9d7c3eedffc7c4a` | 同上 |
+| `BlockWhiz-macos-{v}-arm64.dmg` (+.sha256) | macOS Apple Silicon | ✅ CIビルド成功・Mach-O cputype=ARM64 確認済み。実測値: 236,198,209B / sha256 `ddba4e181e886334111462c85e833b577af2234eeddcfdef81d17331b7b0f73f`（.sha256検証OK） | **未署名** → Gatekeeper 警告の回避手順を配布ページに明記すること。実機 macOS での起動未検証 |
+| `BlockWhiz-macos-{v}-x64.dmg` (+.sha256) | macOS Intel | ✅ CIビルド成功・cputype=x86_64 確認済み。実測値: 241,974,503B / sha256 `fc17ec77a129783593d1e1ab7fbab643c8243894f4a55bbdc0c6ab41e3495021`（.sha256検証OK） | 同上 |
 
 ### 非対応・対象外
 
