@@ -30,6 +30,24 @@ export interface StoredAttachment extends ChatAttachment {
 const store = new Map<string, StoredAttachment>();
 let idCounter = 0;
 
+// メモリ枯渇対策: 保管件数と概算サイズの上限。超過時は古いものから退避する。
+const MAX_STORE_ENTRIES = 24;
+const MAX_STORE_CHARS = 64 * 1024 * 1024;
+
+function approxChars(a: StoredAttachment): number {
+  return (a.data ? a.data.length : 0) + (a.text ? a.text.length : 0);
+}
+
+function evictIfNeeded(): void {
+  let total = 0;
+  for (const a of store.values()) total += approxChars(a);
+  for (const [id, a] of store) {
+    if (store.size <= MAX_STORE_ENTRIES && total <= MAX_STORE_CHARS) break;
+    total -= approxChars(a);
+    store.delete(id);
+  }
+}
+
 function sweepStore(): void {
   const now = Date.now();
   for (const [id, a] of store) {
@@ -42,6 +60,7 @@ export function putAttachment(a: Omit<StoredAttachment, 'id' | 'expiresAt'>): St
   const id = `att-${Date.now().toString(36)}-${(++idCounter).toString(36)}`;
   const stored: StoredAttachment = { ...a, id, expiresAt: Date.now() + LIMITS.storeTtlMs };
   store.set(id, stored);
+  evictIfNeeded();
   return stored;
 }
 

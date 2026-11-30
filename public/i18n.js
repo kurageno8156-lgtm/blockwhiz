@@ -180,6 +180,9 @@
     document.querySelectorAll('[data-i18n-aria]').forEach(element => {
       element.setAttribute('aria-label', translate(element.dataset.i18nAria));
     });
+    document.querySelectorAll('[data-i18n-title]').forEach(element => {
+      element.setAttribute('title', translate(element.dataset.i18nTitle));
+    });
     document.querySelectorAll('.quick-btn').forEach(button => {
       button.dataset.cmd = language === 'en' ? button.dataset.cmdEn : button.dataset.cmdJa || button.dataset.cmd;
     });

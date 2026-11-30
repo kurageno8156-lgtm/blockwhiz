@@ -143,6 +143,18 @@ test('store: maxPerMessage 超過分は取り出されない', () => {
   assert.equal(got.length, LIMITS.maxPerMessage);
 });
 
+test('store: 保管上限を超えると古いものから退避される', () => {
+  const ids = [];
+  for (let i = 0; i < 40; i++) {
+    ids.push(putAttachment({ kind: 'text', mime: 'text/plain', name: `cap${i}.txt`, size: 1, text: 'x' }).id);
+  }
+  // 先頭20件は退避済みのはず（上限24）
+  const early = takeAttachments(ids.slice(0, 10));
+  assert.equal(early.length, 0);
+  const rest = takeAttachments(ids.slice(10));
+  assert.ok(rest.length <= 24);
+});
+
 // --- extractText ---
 
 test('extractText: BOM除去・長文切詰', () => {
