@@ -44,12 +44,19 @@ export function migrateLegacyEnvFile(
   legacyPath: string = legacyEnvFilePath(),
 ): void {
   if (newPath === legacyPath) return;
+  // 同一ディレクトリ内の一時ファイルへコピーしてから rename で置き換える。
+  // コピー途中でプロセスが終了しても newPath には不完全なファイルが
+  // 作られず（rename はアトミック）、次回起動時に移行が再試行される。
+  // `.migrating-` 接尾辞の残骸は existsSync(newPath) の判定に影響しない。
+  const tmpPath = `${newPath}.migrating-${process.pid}`;
   try {
     if (fs.existsSync(newPath) || !fs.existsSync(legacyPath)) return;
     fs.mkdirSync(path.dirname(newPath), { recursive: true });
-    fs.copyFileSync(legacyPath, newPath);
-    try { fs.chmodSync(newPath, 0o600); } catch { /* Windows では実質 no-op */ }
+    fs.copyFileSync(legacyPath, tmpPath);
+    try { fs.chmodSync(tmpPath, 0o600); } catch { /* Windows では実質 no-op */ }
+    fs.renameSync(tmpPath, newPath);
   } catch {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
     // 移行失敗は起動を妨げない
   }
 }

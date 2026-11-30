@@ -53,6 +53,13 @@ test('NSIS版（PORTABLE/APPIMAGEなし）: 旧 payload/.env を維持', () => {
   assert.equal(usesPersistentEnvLocation(), false);
 });
 
+test('Linux deb/tar.gz版（APPIMAGEなし）: 旧 payload/.env を維持', () => {
+  // Linux でも APPIMAGE が無ければ永続リダイレクトしない
+  setEnv({ CRAFTMATE_DESKTOP: '1', LOCALAPPDATA: localAppData });
+  assert.equal(resolveEnvFilePath(), legacyEnvFilePath());
+  assert.equal(usesPersistentEnvLocation(), false);
+});
+
 test('開発モード（環境変数なし）: リポジトリルートの .env を返す', () => {
   setEnv({ LOCALAPPDATA: localAppData });
   const p = resolveEnvFilePath();
@@ -116,6 +123,27 @@ test('移行: 2回目の呼び出しは no-op（冪等）', () => {
   fs.writeFileSync(dest, 'CHANGED=9\n'); // ユーザーが設定を変更
   migrateLegacyEnvFile(dest, legacy);    // 再起動想定
   assert.equal(fs.readFileSync(dest, 'utf8'), 'CHANGED=9\n');
+});
+
+test('移行: 中断残骸（.migrating-*）があっても移行は実行される', () => {
+  const { legacy, dest } = freshDirs();
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(legacy, 'K=V\n');
+  // 前回プロセスがコピー途中で死んだ残骸を模擬
+  fs.writeFileSync(`${dest}.migrating-99999`, 'PARTIAL');
+  migrateLegacyEnvFile(dest, legacy);
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'K=V\n');
+});
+
+test('移行: 移行先の権限は 0600（POSIXのみ）', () => {
+  if (process.platform === 'win32') return; // Windows は chmod 実質 no-op
+  const { legacy, dest } = freshDirs();
+  fs.mkdirSync(path.dirname(legacy), { recursive: true });
+  fs.writeFileSync(legacy, 'S=1\n');
+  migrateLegacyEnvFile(dest, legacy);
+  const mode = fs.statSync(dest).mode & 0o777;
+  assert.equal(mode, 0o600);
 });
 
 // --- 永続化（再起動想定） ---
