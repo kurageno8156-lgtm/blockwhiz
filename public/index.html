@@ -66,8 +66,18 @@
           <button class="quick-btn" data-cmd="手持ちの木材を私に渡して" data-cmd-ja="手持ちの木材を私に渡して" data-cmd-en="Give me the wood you are carrying">🎁 <span data-i18n="quickGive">Give me your wood</span></button>
           <button class="quick-btn" data-cmd="ストップ" data-cmd-ja="ストップ" data-cmd-en="Stop">🛑 <span data-i18n="quickStop">Stop</span></button>
         </div>
+        <div id="attachment-bar" class="attachment-bar" hidden></div>
+        <div id="recording-bar" class="recording-bar" hidden>
+          <span class="rec-dot"></span><span id="rec-timer">0:00</span>
+          <button type="button" id="btn-rec-cancel" class="btn-rec-cancel" data-i18n="voiceCancel">キャンセル</button>
+          <button type="button" id="btn-rec-stop" class="btn-rec-stop" data-i18n="voiceStop">停止</button>
+        </div>
         <form id="command-form" class="command-form">
-          <input type="text" id="command-input" data-i18n-placeholder="commandPlaceholder" placeholder="Enter an instruction..." autocomplete="off" required>
+          <input type="file" id="file-input" hidden multiple
+            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml">
+          <button type="button" id="btn-attach" class="btn-attach" title="Attach file" data-i18n-title="attachFile">📎</button>
+          <button type="button" id="btn-mic" class="btn-mic" title="Voice message" data-i18n-title="voiceMessage">🎤</button>
+          <input type="text" id="command-input" data-i18n-placeholder="commandPlaceholder" placeholder="Enter an instruction..." autocomplete="off">
           <button type="submit" id="btn-submit" class="btn-send" data-i18n="sendInstruction">Send instruction 🚀</button>
         </form>
       </div>

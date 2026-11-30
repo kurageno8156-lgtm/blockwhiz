@@ -28,6 +28,8 @@
       overworld: 'Overworld', nether: 'Nether', theEnd: 'The End', daytime: 'Day', nighttime: 'Night', bareHands: 'Bare hands',
       screenShareDesc: 'Share the bot view (for humans)', screenShareTitle: 'Screen share (for humans)', screenShareHelp: 'When on, the bot view is shown in the browser.', screenShareToggleLabel: 'Enable screen share', adminTitle: 'Admin settings', adminHelp: 'Manage permissions granted to the bot. Changes are saved to .env.', adminAllowCommands: 'Allow bot to run Minecraft commands', adminAllowDangerous: 'Allow dangerous commands (/kill, /ban, etc.)', adminAllowFileOps: 'Allow bot file operations (future use)', adminAllowAutoguard: 'Allow bot auto-defense', mcVersionTooNew: 'Minecraft version must be 26.1 or lower.', botScreenTitle: 'Bot view', closeBotScreen: 'Close bot view',
       chatRooms: 'Chat rooms', newChatRoom: 'New chat', chatEmptyHint: 'No messages yet. Send an instruction to start chatting with the bot.', chatYou: 'You', chatMinecraft: 'Minecraft', deleteChatRoom: 'Delete chat', chatRoomsLoadFailed: 'Could not load chat rooms. Check that the server is running.',
+      attachFile: 'Attach file / image', attachRemove: 'Remove', attachTooMany: 'You can attach up to 4 files.', attachTooLarge: 'File is too large',
+      voiceMessage: 'Voice message', voiceCancel: 'Cancel', voiceStop: 'Stop', voiceUnsupported: 'This browser does not support audio recording.', voicePermissionDenied: 'Microphone access was denied. Please allow microphone access in your browser settings.', voiceStartFailed: 'Could not start recording.',
     },
     ja: {
       pageTitle: 'BlockWhiz ダッシュボード', connecting: '接続中...', settingsButton: '⚙️ 設定',
@@ -57,6 +59,8 @@
       overworld: 'オーバーワールド', nether: 'ネザー', theEnd: 'ジ・エンド', daytime: '昼間', nighttime: '夜間', bareHands: '素手',
       screenShareDesc: 'ボット視点の画面共有（人間用）', screenShareTitle: '画面共有（人間用）', screenShareHelp: 'オンにすると、ボットの視点がブラウザに表示されます。', screenShareToggleLabel: '画面共有を有効にする', adminTitle: '管理者設定', adminHelp: 'Botに許可する権限を管理します。変更は .env に保存されます。', adminAllowCommands: 'BotにMinecraftコマンド実行権限を付与', adminAllowDangerous: 'Botに危険なコマンド（/kill, /ban等）の実行を許可', adminAllowFileOps: 'Botにファイル操作権限を付与（将来の拡張用）', adminAllowAutoguard: 'Botに自動防御を許可', mcVersionTooNew: 'Minecraft バージョンは 26.1 以下にしてください。', botScreenTitle: 'ボット視点', closeBotScreen: 'ボット視点を閉じる',
       chatRooms: 'チャットルーム', newChatRoom: '新しいチャット', chatEmptyHint: 'まだメッセージがありません。指示を送るとボットとの会話がここに表示されます。', chatYou: 'あなた', chatMinecraft: 'Minecraft', deleteChatRoom: 'チャットを削除', chatRoomsLoadFailed: 'チャットルームを読み込めませんでした。サーバーが起動しているか確認してください。',
+      attachFile: 'ファイル・画像を添付', attachRemove: '削除', attachTooMany: '添付は最大4ファイルまでです。', attachTooLarge: 'ファイルが大きすぎます',
+      voiceMessage: '音声メッセージ', voiceCancel: 'キャンセル', voiceStop: '停止', voiceUnsupported: 'このブラウザは音声録音に対応していません。', voicePermissionDenied: 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。', voiceStartFailed: '録音を開始できませんでした。',
     },
     ko: {
       pageTitle: 'BlockWhiz 대시보드', connecting: '연결 중...', settingsButton: '⚙️ 설정',

@@ -1,5 +1,5 @@
 import { MinecraftBot } from '../bot/mcBot.js';
-import { LLMClient, LLMResponse } from './llmClient.js';
+import { LLMClient, LLMResponse, ChatAttachment } from './llmClient.js';
 import { executeBotTool } from './tools.js';
 import { AgentStepLog, ChatMessage } from '../types.js';
 import { addAiMemory, getRecentAiMemory } from '../db.js';
@@ -507,6 +507,16 @@ ${currentEnv}
     this.currentTask = null;
     this.currentExecutionPromise = null;
     this.emit('taskCancelled');
+  }
+
+  /** 添付ファイル付きチャット（ツール非実行の質疑応答） */
+  public async chatMultimodal(userText: string, attachments: ChatAttachment[]): Promise<string> {
+    return this.llmClient.chatMultimodal(userText, attachments);
+  }
+
+  /** 音声データの文字起こし */
+  public async transcribeAudio(mime: string, dataBase64: string): Promise<string> {
+    return this.llmClient.transcribeAudio(mime, dataBase64);
   }
 
   public restartAIClient(): void {

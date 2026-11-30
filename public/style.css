@@ -1016,3 +1016,41 @@ details.status-panel[open] .status-toggle-hint { transform: rotate(180deg); }
 }
 .integration-form .integration-actions { display: flex; gap: 8px; }
 .integration-form .integration-actions button { flex: 1; }
+
+/* 添付ファイル・音声メッセージ */
+.attachment-bar {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0;
+}
+.attachment-chip {
+  display: flex; align-items: center; gap: 6px;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 8px; padding: 4px 8px; font-size: 12px; max-width: 260px;
+}
+.attachment-thumb { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; }
+.attachment-icon { font-size: 18px; }
+.attachment-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-remove {
+  background: none; border: none; color: #f87171; font-size: 16px;
+  cursor: pointer; padding: 0 2px; line-height: 1;
+}
+.btn-attach, .btn-mic {
+  background: none; border: none; font-size: 18px; cursor: pointer;
+  padding: 4px 8px; border-radius: 6px; opacity: 0.85;
+}
+.btn-attach:hover, .btn-mic:hover { background: rgba(255,255,255,0.1); opacity: 1; }
+.btn-mic.recording { background: rgba(239,68,68,0.25); animation: rec-pulse 1s infinite; }
+@keyframes rec-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
+.recording-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; font-size: 13px; color: #fca5a5;
+}
+.rec-dot {
+  width: 10px; height: 10px; border-radius: 50%; background: #ef4444;
+  animation: rec-pulse 1s infinite;
+}
+.btn-rec-cancel, .btn-rec-stop {
+  border: none; border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer;
+}
+.btn-rec-cancel { background: rgba(255,255,255,0.12); color: #e5e7eb; }
+.btn-rec-stop { background: #ef4444; color: #fff; }
+.chat-messages.drag-over { outline: 2px dashed #10b981; outline-offset: -2px; }
