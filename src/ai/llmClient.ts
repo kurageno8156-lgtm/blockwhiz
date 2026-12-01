@@ -11,6 +11,18 @@ export interface LLMResponse {
   textResponse?: string;
 }
 
+/** チャット添付（画像/PDF/音声/抽出済みテキスト） */
+export interface ChatAttachment {
+  kind: 'image' | 'pdf' | 'audio' | 'text';
+  mime: string;
+  name?: string;
+  /** base64 データ（image/pdf/audio） */
+  data?: string;
+  /** テキスト系ファイルの抽出済み内容 */
+  text?: string;
+  textTruncated?: boolean;
+}
+
 /**
  * モデルがテキスト形式で Action を出力してしまった場合のフォールバックパーサー
  */
@@ -400,6 +412,203 @@ export class LLMClient {
       toolCall,
       textResponse: toolCall ? undefined : (thought.trim() || undefined),
     };
+  }
+
+  /**
+   * 添付ファイル付きのチャット応答（ツール呼び出しなしの純粋な質疑応答）。
+   * プロバイダーごとの対応:
+   *  - gemini: 画像/PDF/音声/テキスト全て inline_data で送信可能
+   *  - openai: 画像(image_url)とテキストのみ。PDF/音声は非対応
+   *  - groq: 画像(image_url)とテキストのみ。PDF/音声は非対応
+   *  - ollama: 画像(image_url)とテキストのみ（モデルがvision対応の場合）
+   */
+  public async chatMultimodal(userText: string, attachments: ChatAttachment[], opts?: { timeoutMs?: number }): Promise<string> {
+    const timeoutMs = opts?.timeoutMs ?? 60000;
+    const provider = this.config.llmProvider;
+    const textOnly = attachments.filter(a => a.kind === 'text' && a.text);
+    const binary = attachments.filter(a => a.kind !== 'text');
+
+    // プロバイダー能力チェック
+    const supportsBinary = provider === 'gemini' || provider === 'openai' || provider === 'groq' || provider === 'ollama';
+    const imageCapable = provider !== 'ollama' || /llava|vision|moondream|minicpm|bakllava/i.test(this.config.ollamaModel);
+    const nonTextUnsupported = binary.filter(a =>
+      (a.kind === 'image' && !imageCapable) ||
+      ((a.kind === 'pdf' || a.kind === 'audio') && provider !== 'gemini')
+    );
+    if (nonTextUnsupported.length > 0) {
+      const kinds = [...new Set(nonTextUnsupported.map(a => a.kind))].join(', ');
+      throw new Error(`現在のAIプロバイダー（${provider}）は ${kinds} 形式の入力に対応していません。Gemini プロバイダーに切り替えるか、テキスト系ファイルをご利用ください。`);
+    }
+    void supportsBinary;
+
+    // テキスト添付は全プロバイダー共通で本文へ展開
+    let composedText = userText || '';
+    for (const a of textOnly) {
+      const label = a.name ? `--- 添付ファイル: ${a.name} ---\n` : '';
+      const suffix = a.textTruncated ? '\n（※内容が長いため先頭部分のみ送信しています）' : '';
+      composedText += `\n\n${label}${a.text}${suffix}`;
+    }
+    if (!composedText.trim() && binary.length === 0) {
+      throw new Error('メッセージまたは添付ファイルが必要です。');
+    }
+
+    await this.enforceRateLimit();
+
+    if (provider === 'gemini') {
+      return this.chatMultimodalGemini(composedText, binary, timeoutMs);
+    }
+    return this.chatMultimodalOpenAI(composedText, binary, timeoutMs);
+  }
+
+  private async chatMultimodalGemini(text: string, binary: ChatAttachment[], timeoutMs: number): Promise<string> {
+    const apiKey = this.config.geminiApiKey;
+    if (!apiKey) throw new Error('GEMINI_API_KEY が設定されていません。');
+    const modelName = this.config.geminiModel || 'gemini-3.1-flash-lite';
+    const parts: any[] = [{ text: text || '添付ファイルの内容を確認して、質問に答えてください。' }];
+    for (const a of binary) {
+      if (!a.data) continue;
+      parts.push({
+        inline_data: { mime_type: a.mime, data: a.data },
+      });
+      if (a.name) parts.push({ text: `(添付ファイル名: ${a.name})` });
+    }
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ contents: [{ role: 'user', parts }] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(`Gemini API error ${res.status}: ${t.slice(0, 200)}`);
+    }
+    const data: any = await res.json();
+    const out = (data?.candidates?.[0]?.content?.parts || [])
+      .map((p: any) => p.text || '')
+      .join('')
+      .trim();
+    return out || '（応答がありませんでした）';
+  }
+
+  private async chatMultimodalOpenAI(text: string, binary: ChatAttachment[], timeoutMs: number): Promise<string> {
+    if (!this.openAiClient) {
+      this.openAiClient = new OpenAI({
+        apiKey: this.config.llmProvider === 'groq'
+          ? this.config.groqApiKey || ''
+          : this.config.llmProvider === 'ollama'
+            ? 'ollama'
+            : this.config.openaiApiKey || '',
+        baseURL: this.config.llmProvider === 'ollama'
+          ? this.config.ollamaBaseUrl
+          : this.config.llmProvider === 'groq'
+            ? 'https://api.groq.com/openai/v1'
+            : undefined,
+      });
+    }
+    const modelName = this.config.llmProvider === 'ollama'
+      ? this.config.ollamaModel
+      : this.config.llmProvider === 'groq'
+        ? this.config.groqModel
+        : this.config.openaiModel;
+    const contentParts: any[] = [{ type: 'text', text: text || '添付画像の内容を説明してください。' }];
+    for (const a of binary) {
+      if (a.kind === 'image' && a.data) {
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: `data:${a.mime};base64,${a.data}` },
+        });
+      }
+    }
+    const completion = await this.openAiClient.chat.completions.create({
+      model: modelName,
+      messages: [{ role: 'user', content: contentParts }],
+      max_tokens: 2048,
+    }, { timeout: timeoutMs });
+    return (completion.choices[0]?.message?.content || '').trim() || '（応答がありませんでした）';
+  }
+
+  /**
+   * 音声データをテキストに文字起こしする。
+   * - gemini: 音声を inline_data で送り「文字起こしのみ」を指示
+   * - groq: Whisper API（無料枠）で文字起こし
+   * - openai: Whisper API
+   * - ollama: 非対応
+   */
+  public async transcribeAudio(mime: string, dataBase64: string): Promise<string> {
+    const provider = this.config.llmProvider;
+    if (provider === 'gemini') {
+      const apiKey = this.config.geminiApiKey;
+      if (!apiKey) throw new Error('GEMINI_API_KEY が設定されていません。');
+      const modelName = this.config.geminiModel || 'gemini-3.1-flash-lite';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: 'この音声を日本語で文字起こししてください。文字起こし結果のみを出力し、説明や補足は不要です。' },
+              { inline_data: { mime_type: mime, data: dataBase64 } },
+            ],
+          }],
+          generationConfig: { maxOutputTokens: 2048 },
+        }),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error(`Gemini API error ${res.status}: ${t.slice(0, 200)}`);
+      }
+      const data: any = await res.json();
+      const text = (data?.candidates?.[0]?.content?.parts || [])
+        .map((p: any) => p.text || '')
+        .join('')
+        .trim();
+      return text || '';
+    }
+
+    if (provider === 'groq' && this.config.groqApiKey) {
+      const buf = Buffer.from(dataBase64, 'base64');
+      const ext = mime.includes('webm') ? 'webm' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : 'mp3';
+      const form = new FormData();
+      form.append('file', new Blob([buf], { type: mime }), `audio.${ext}`);
+      form.append('model', 'whisper-large-v3');
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.config.groqApiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error(`Groq Whisper error ${res.status}: ${t.slice(0, 200)}`);
+      }
+      const data: any = await res.json();
+      return String(data?.text || '').trim();
+    }
+
+    if (provider === 'openai' && this.config.openaiApiKey) {
+      const buf = Buffer.from(dataBase64, 'base64');
+      const form = new FormData();
+      form.append('file', new Blob([buf], { type: mime }), 'audio.webm');
+      form.append('model', 'whisper-1');
+      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.config.openaiApiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error(`OpenAI Whisper error ${res.status}: ${t.slice(0, 200)}`);
+      }
+      const data: any = await res.json();
+      return String(data?.text || '').trim();
+    }
+
+    throw new Error('現在のAIプロバイダーでは音声文字起こしに対応していません。Gemini / Groq / OpenAI プロバイダーを利用してください。');
   }
 
   /**

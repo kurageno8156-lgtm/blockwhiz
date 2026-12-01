@@ -1083,16 +1083,259 @@ document.addEventListener('craftmate-language-changed', () => {
 });
 refreshRooms();
 
+// ---------- 添付ファイル / 音声メッセージ ----------
+const fileInput = document.getElementById('file-input');
+const btnAttach = document.getElementById('btn-attach');
+const btnMic = document.getElementById('btn-mic');
+const attachmentBar = document.getElementById('attachment-bar');
+const recordingBar = document.getElementById('recording-bar');
+const recTimerEl = document.getElementById('rec-timer');
+let pendingAttachments = []; // {file, previewUrl}
+const MAX_ATTACHMENTS = 4;
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
+
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function renderAttachmentBar() {
+  if (!attachmentBar) return;
+  attachmentBar.innerHTML = '';
+  attachmentBar.hidden = pendingAttachments.length === 0;
+  pendingAttachments.forEach((att, idx) => {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-chip';
+    if (att.file.type.startsWith('image/')) {
+      const img = document.createElement('img');
+      img.className = 'attachment-thumb';
+      img.src = att.previewUrl;
+      img.alt = att.file.name;
+      chip.appendChild(img);
+    } else {
+      const icon = document.createElement('span');
+      icon.className = 'attachment-icon';
+      icon.textContent = att.file.name.toLowerCase().endsWith('.pdf') ? '📄' : '📎';
+      chip.appendChild(icon);
+    }
+    const meta = document.createElement('span');
+    meta.className = 'attachment-meta';
+    meta.textContent = att.file.name + ' (' + formatSize(att.file.size) + ')';
+    chip.appendChild(meta);
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'attachment-remove';
+    rm.textContent = '×';
+    rm.title = translate('attachRemove') || 'Remove';
+    rm.addEventListener('click', () => {
+      URL.revokeObjectURL(pendingAttachments[idx].previewUrl);
+      pendingAttachments.splice(idx, 1);
+      renderAttachmentBar();
+    });
+    chip.appendChild(rm);
+    attachmentBar.appendChild(chip);
+  });
+}
+
+function addPendingFiles(fileList) {
+  for (const f of fileList) {
+    if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+      uiError('添付ファイル', new Error(translate('attachTooMany') || '最大4ファイルまでです'));
+      break;
+    }
+    if (f.size > MAX_FILE_BYTES) {
+      uiError('添付ファイル', new Error((translate('attachTooLarge') || 'ファイルが大きすぎます') + ': ' + f.name));
+      continue;
+    }
+    const previewUrl = f.type.startsWith('image/') ? URL.createObjectURL(f) : null;
+    pendingAttachments.push({ file: f, previewUrl });
+  }
+  renderAttachmentBar();
+}
+
+if (btnAttach && fileInput) {
+  btnAttach.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files.length) addPendingFiles(fileInput.files);
+    fileInput.value = '';
+  });
+}
+
+// ドラッグ＆ドロップ（チャット領域）
+const chatMessagesEl = document.getElementById('chat-messages');
+if (chatMessagesEl) {
+  ['dragenter', 'dragover'].forEach(ev => chatMessagesEl.addEventListener(ev, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    chatMessagesEl.classList.add('drag-over');
+  }));
+  ['dragleave', 'drop'].forEach(ev => chatMessagesEl.addEventListener(ev, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    chatMessagesEl.classList.remove('drag-over');
+  }));
+  chatMessagesEl.addEventListener('drop', (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      addPendingFiles(e.dataTransfer.files);
+    }
+  });
+}
+
+async function uploadAttachment(file) {
+  const res = await fetch('/api/attachments', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-Attachment-Name': encodeURIComponent(file.name),
+      'X-Attachment-Mime': file.type || 'application/octet-stream',
+    },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data.attachment;
+}
+
+// ---------- 音声録音 ----------
+let mediaRecorder = null;
+let recordedChunks = [];
+let recTimerInterval = null;
+let recSeconds = 0;
+const MAX_REC_SECONDS = 120;
+
+function setRecordingUI(active) {
+  if (recordingBar) recordingBar.hidden = !active;
+  if (btnMic) btnMic.classList.toggle('recording', active);
+}
+
+function startRecTimer() {
+  recSeconds = 0;
+  if (recTimerEl) recTimerEl.textContent = '0:00';
+  recTimerInterval = setInterval(() => {
+    recSeconds++;
+    const m = Math.floor(recSeconds / 60), s = recSeconds % 60;
+    if (recTimerEl) recTimerEl.textContent = m + ':' + String(s).padStart(2, '0');
+    if (recSeconds >= MAX_REC_SECONDS && mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+    }
+  }, 1000);
+}
+function stopRecTimer() {
+  if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
+}
+
+async function startRecording() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    uiError('音声録音', new Error(translate('voiceUnsupported') || 'このブラウザは音声録音に対応していません。'));
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordedChunks = [];
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+    mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      stopRecTimer();
+      setRecordingUI(false);
+      const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+      mediaRecorder = null;
+      if (blob.size === 0) return;
+      btnMic.disabled = true;
+      try {
+        const res = await fetch('/api/chat/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: blob,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (commandInput) {
+          commandInput.value = (commandInput.value ? commandInput.value + ' ' : '') + (data.text || '');
+          commandInput.focus();
+        }
+      } catch (e) {
+        uiError('音声文字起こし', e);
+      } finally {
+        btnMic.disabled = false;
+      }
+    };
+    mediaRecorder.start();
+    setRecordingUI(true);
+    startRecTimer();
+  } catch (e) {
+    setRecordingUI(false);
+    stopRecTimer();
+    const name = e && e.name;
+    uiError('音声録音', new Error(
+      name === 'NotAllowedError' || name === 'PermissionDeniedError'
+        ? (translate('voicePermissionDenied') || 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。')
+        : (translate('voiceStartFailed') || '録音を開始できませんでした。') + ' ' + (e && e.message ? e.message : '')
+    ));
+  }
+}
+
+if (btnMic) {
+  btnMic.addEventListener('click', () => {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+    } else {
+      startRecording();
+    }
+  });
+}
+const btnRecStop = document.getElementById('btn-rec-stop');
+const btnRecCancel = document.getElementById('btn-rec-cancel');
+if (btnRecStop) btnRecStop.addEventListener('click', () => { if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop(); });
+if (btnRecCancel) btnRecCancel.addEventListener('click', () => {
+  if (mediaRecorder) {
+    mediaRecorder.onstop = null;
+    mediaRecorder.stop();
+    mediaRecorder.stream.getTracks().forEach(t => t.stop());
+    mediaRecorder = null;
+  }
+  recordedChunks = [];
+  stopRecTimer();
+  setRecordingUI(false);
+});
+
 // フォーム送信
-on(commandForm, 'submit', (e) => {
+on(commandForm, 'submit', async (e) => {
   try {
     e.preventDefault();
     if (!commandInput) return;
     const text = commandInput.value.trim();
-    if (!text) return;
+    const hasAttachments = pendingAttachments.length > 0;
+    if (!text && !hasAttachments) return;
 
-    appendRoomMessage('user', text);
-    socket.emit('sendInstruction', { instruction: text, sender: 'WebDashboard' });
+    let reply = null;
+    let sentText = text;
+    if (hasAttachments) {
+      // アップロード→AI応答。失敗時は添付を保持して再試行可能にする
+      const uploaded = [];
+      for (const att of pendingAttachments) {
+        uploaded.push(await uploadAttachment(att.file));
+      }
+      const names = uploaded.map(a => a.name).join(', ');
+      sentText = (text ? text + ' ' : '') + '📎 ' + names;
+      const res = await fetch('/api/chat/attachment-message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, attachmentIds: uploaded.map(a => a.id) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      reply = data.reply;
+      pendingAttachments.forEach(a => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+      pendingAttachments = [];
+      renderAttachmentBar();
+    }
+
+    appendRoomMessage('user', sentText);
+    if (reply) appendRoomMessage('ai', reply);
+    if (!hasAttachments) {
+      socket.emit('sendInstruction', { instruction: text, sender: 'WebDashboard' });
+    }
     commandInput.value = '';
   } catch (err) {
     uiError('指示送信', err);

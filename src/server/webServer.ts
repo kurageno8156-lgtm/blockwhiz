@@ -20,6 +20,7 @@ import {
   upsertExternalIdentity, listExternalIdentities, getExternalIdentity,
 } from '../db.js';
 import { ensureEnvFilePath } from '../settingsEnv.js';
+import { handleUpload, takeAttachments, sniffKind, LIMITS as ATTACHMENT_LIMITS } from './attachments.js';
 import {
   INTEGRATION_PROVIDERS, getProvider, buildAuthorizeUrl, exchangeCode,
   generatePkce, generateState, encryptJson, decryptJson, summarizeAccount,
@@ -156,6 +157,11 @@ export class WebServer {
       loginAt: s.loginAt,
       craftmateUser: `cloud:${s.user.id}`,
     };
+  }
+
+  /** 現在の認証セッションのユーザー識別子。未ログイン時は null。 */
+  private currentCraftmateUser(): string | null {
+    return (this.getAuthSession() || this.getCloudAuthView())?.craftmateUser || null;
   }
 
   // ---- OAuth トークン自動更新 ----
@@ -368,6 +374,49 @@ export class WebServer {
     const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     const wantsJson = mime === 'application/json' || mime.endsWith('+json');
     const declaresBody = req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length'] || 0) > 0;
+
+    // 添付アップロード/音声文字起こしは生バイナリを受け取る（JSONの512KB制限を回避）
+    const rawPath = String(req.url || '').split('?')[0];
+    const isRawUpload = method === 'POST' && (rawPath === '/api/attachments' || rawPath === '/api/chat/transcribe');
+    if (isRawUpload) {
+      const chunks: Buffer[] = [];
+      let received = 0;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { res.status(408).json({ error: 'Request body timed out.', code: 'BODY_TIMEOUT' }); } catch { }
+        try { req.resume(); } catch { }
+      }, 60000);
+      (timer as any).unref?.();
+      req.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        received += chunk.length;
+        if (received > ATTACHMENT_LIMITS.rawBody) {
+          settled = true;
+          clearTimeout(timer);
+          try { res.status(413).json({ error: 'Payload too large.', code: 'PAYLOAD_TOO_LARGE' }); } catch { }
+          try { req.resume(); } catch { }
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        (req as any).rawBody = Buffer.concat(chunks);
+        (req as any).body = {};
+        next();
+      });
+      req.on('error', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        next();
+      });
+      return;
+    }
 
     if (!wantsJson || !declaresBody || method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
       // JSON以外のボディは読み捨てて接続を健全に保つ
@@ -1067,6 +1116,57 @@ export class WebServer {
       // handleInstruction は内部でキューイングされるため await しない（長時間タスクでAPIを塞がない）
       void this.agent.handleInstruction(instruction, sender || 'WebDashboard');
       res.json({ success: true, message: 'タスクを開始しました' });
+    });
+
+    // 添付ファイルのアップロード（生バイナリ。ファイル名/MIMEはヘッダで受け取り内容で検証）
+    this.app.post('/api/attachments', (req, res) => {
+      const owner = this.currentCraftmateUser();
+      if (!owner) return res.status(401).json({ error: 'ログインが必要です。' });
+      const buf = (req as any).rawBody as Buffer | undefined;
+      if (!buf || buf.length === 0) return res.status(400).json({ error: 'ファイルデータが空です。' });
+      const rawName = String(req.headers['x-attachment-name'] || 'file');
+      let name = rawName;
+      try { name = decodeURIComponent(rawName); } catch { /* use raw */ }
+      const result = handleUpload(name, String(req.headers['x-attachment-mime'] || ''), buf, owner);
+      if (!result.ok) return res.status(400).json({ error: result.error });
+      res.json({ attachment: result.attachment });
+    });
+
+    // 音声データの文字起こし（生バイナリ）
+    this.app.post('/api/chat/transcribe', async (req, res) => {
+      const buf = (req as any).rawBody as Buffer | undefined;
+      if (!buf || buf.length === 0) return res.status(400).json({ error: '音声データが空です。' });
+      if (buf.length > ATTACHMENT_LIMITS.audio) {
+        return res.status(413).json({ error: '音声ファイルが大きすぎます。' });
+      }
+      const { kind, mime } = sniffKind(buf, 'voice.webm');
+      if (kind !== 'audio') {
+        return res.status(400).json({ error: '音声形式として認識できませんでした。' });
+      }
+      try {
+        const text = await this.agent.transcribeAudio(mime, buf.toString('base64'));
+        res.json({ text });
+      } catch (e) {
+        res.status(502).json({ error: String((e as Error).message || e) });
+      }
+    });
+
+    // 添付付きチャットメッセージ → AI応答（テキストのみ返す。部屋への保存はクライアント側）
+    this.app.post('/api/chat/attachment-message', async (req, res) => {
+      const owner = this.currentCraftmateUser();
+      if (!owner) return res.status(401).json({ error: 'ログインが必要です。' });
+      const text = String(req.body?.text || '');
+      const ids = Array.isArray(req.body?.attachmentIds) ? req.body.attachmentIds : [];
+      const atts = takeAttachments(ids.map(String), owner);
+      if (atts.length === 0) {
+        return res.status(400).json({ error: '有効な添付ファイルがありません。再度アップロードしてください。' });
+      }
+      try {
+        const reply = await this.agent.chatMultimodal(text, atts);
+        res.json({ reply });
+      } catch (e) {
+        res.status(502).json({ error: String((e as Error).message || e) });
+      }
     });
 
     this.app.post('/api/cancel', async (req, res) => {
