@@ -25,6 +25,8 @@ export interface StoredAttachment extends ChatAttachment {
   name: string;
   size: number;
   expiresAt: number;
+  // アップロードした認証ユーザー（craftmateUser）。他ユーザーは消費できない。
+  owner: string;
 }
 
 const store = new Map<string, StoredAttachment>();
@@ -55,21 +57,23 @@ function sweepStore(): void {
   }
 }
 
-export function putAttachment(a: Omit<StoredAttachment, 'id' | 'expiresAt'>): StoredAttachment {
+export function putAttachment(a: Omit<StoredAttachment, 'id' | 'expiresAt' | 'owner'>, owner: string): StoredAttachment {
   sweepStore();
   const id = `att-${Date.now().toString(36)}-${(++idCounter).toString(36)}`;
-  const stored: StoredAttachment = { ...a, id, expiresAt: Date.now() + LIMITS.storeTtlMs };
+  const stored: StoredAttachment = { ...a, id, expiresAt: Date.now() + LIMITS.storeTtlMs, owner };
   store.set(id, stored);
   evictIfNeeded();
   return stored;
 }
 
-export function takeAttachments(ids: string[]): StoredAttachment[] {
+// owner が一致する添付のみ取り出して消費する。他ユーザーの添付は
+// 消費も削除もせずそのまま残す（所有者が後で使える）。
+export function takeAttachments(ids: string[], owner: string): StoredAttachment[] {
   sweepStore();
   const out: StoredAttachment[] = [];
   for (const id of ids.slice(0, LIMITS.maxPerMessage)) {
     const a = store.get(String(id));
-    if (a) { out.push(a); store.delete(id); }
+    if (a && a.owner === owner) { out.push(a); store.delete(id); }
   }
   return out;
 }
@@ -173,9 +177,10 @@ export interface UploadResult {
   };
 }
 
-// 生バイトのアップロードを検証して保管する。
-export function handleUpload(fileName: string, declaredMime: string, buf: Buffer): UploadResult {
+// 生バイトのアップロードを検証して保管する。owner は認証済みユーザー識別子。
+export function handleUpload(fileName: string, declaredMime: string, buf: Buffer, owner: string): UploadResult {
   void declaredMime; // MIMEは信用しない（sniffで実形式を判定）
+  if (!owner) return { ok: false, error: '認証が必要です。ログインしてから再度お試しください。' };
   const name = sanitizeFileName(fileName);
   if (hasDangerousExt(name)) {
     return { ok: false, error: `このファイル形式（.${extOf(name)}）はセキュリティ上アップロードできません。` };
@@ -193,7 +198,7 @@ export function handleUpload(fileName: string, declaredMime: string, buf: Buffer
     return { ok: false, error: `ファイルサイズが上限（${mb}MB）を超えています。` };
   }
 
-  const base: Omit<StoredAttachment, 'id' | 'expiresAt'> = {
+  const base: Omit<StoredAttachment, 'id' | 'expiresAt' | 'owner'> = {
     kind: kind as ChatAttachment['kind'],
     mime,
     name,
@@ -205,7 +210,7 @@ export function handleUpload(fileName: string, declaredMime: string, buf: Buffer
     base.text = text;
     base.textTruncated = truncated;
   }
-  const stored = putAttachment(base);
+  const stored = putAttachment(base, owner);
   return {
     ok: true,
     attachment: {

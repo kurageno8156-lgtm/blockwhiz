@@ -66,52 +66,52 @@ test('sanitize: 空→file、長さ120制限', () => {
 // --- handleUpload ---
 
 test('upload: PNG受理・kind=image・base64格納', () => {
-  const r = handleUpload('photo.png', 'image/png', PNG);
+  const r = handleUpload('photo.png', 'image/png', PNG, 'user-a');
   assert.ok(r.ok);
   assert.equal(r.attachment.kind, 'image');
   assert.ok(r.attachment.id.startsWith('att-'));
 });
 
 test('upload: .exe拒否（危険拡張子）', () => {
-  const r = handleUpload('virus.exe', 'application/octet-stream', EXE);
+  const r = handleUpload('virus.exe', 'application/octet-stream', EXE, 'user-a');
   assert.equal(r.ok, false);
   assert.match(r.error, /セキュリティ/);
 });
 
 test('upload: .bat拒否', () => {
-  const r = handleUpload('run.bat', 'text/plain', Buffer.from('echo hi'));
+  const r = handleUpload('run.bat', 'text/plain', Buffer.from('echo hi'), 'user-a');
   assert.equal(r.ok, false);
 });
 
 test('upload: 非対応形式拒否（zip/docx）', () => {
   const zip = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(32)]);
-  const r = handleUpload('doc.docx', 'application/vnd...', zip);
+  const r = handleUpload('doc.docx', 'application/vnd...', zip, 'user-a');
   assert.equal(r.ok, false);
   assert.match(r.error, /対応していません/);
 });
 
 test('upload: 容量超過拒否（画像>8MB）', () => {
   const big = Buffer.concat([PNG, Buffer.alloc(LIMITS.image)]);
-  const r = handleUpload('big.png', 'image/png', big);
+  const r = handleUpload('big.png', 'image/png', big, 'user-a');
   assert.equal(r.ok, false);
   assert.match(r.error, /上限/);
 });
 
 test('upload: テキストは内容抽出され text に格納', () => {
-  const r = handleUpload('note.txt', 'text/plain', TXT);
+  const r = handleUpload('note.txt', 'text/plain', TXT, 'user-a');
   assert.ok(r.ok);
   assert.equal(r.attachment.kind, 'text');
-  const stored = takeAttachments([r.attachment.id]);
+  const stored = takeAttachments([r.attachment.id], 'user-a');
   assert.equal(stored[0].text, 'こんにちは、これはテストです。\nline2\n');
 });
 
 test('upload: 空ファイル拒否', () => {
-  const r = handleUpload('empty.txt', 'text/plain', Buffer.alloc(0));
+  const r = handleUpload('empty.txt', 'text/plain', Buffer.alloc(0), 'user-a');
   assert.equal(r.ok, false);
 });
 
 test('upload: ファイル名サニタイズが保管名に反映', () => {
-  const r = handleUpload('../../evil/../../photo.png', 'image/png', PNG);
+  const r = handleUpload('../../evil/../../photo.png', 'image/png', PNG, 'user-a');
   assert.ok(r.ok);
   assert.ok(!r.attachment.name.includes('..'));
   assert.ok(!r.attachment.name.includes('/'));
@@ -120,38 +120,38 @@ test('upload: ファイル名サニタイズが保管名に反映', () => {
 // --- 保管・取り出し ---
 
 test('store: takeAttachments で取り出すと削除される', () => {
-  const a = putAttachment({ kind: 'image', mime: 'image/png', name: 'x.png', size: 1, data: 'AA==' });
-  const got = takeAttachments([a.id]);
+  const a = putAttachment({ kind: 'image', mime: 'image/png', name: 'x.png', size: 1, data: 'AA==' }, 'user-a');
+  const got = takeAttachments([a.id], 'user-a');
   assert.equal(got.length, 1);
-  assert.equal(takeAttachments([a.id]).length, 0);
+  assert.equal(takeAttachments([a.id], 'user-a').length, 0);
 });
 
 test('store: 存在しないIDは無視', () => {
-  assert.equal(takeAttachments(['att-nope']).length, 0);
+  assert.equal(takeAttachments(['att-nope'], 'user-a').length, 0);
 });
 
 test('store: dropAttachment で削除', () => {
-  const a = putAttachment({ kind: 'text', mime: 'text/plain', name: 'x.txt', size: 1, text: 'hi' });
+  const a = putAttachment({ kind: 'text', mime: 'text/plain', name: 'x.txt', size: 1, text: 'hi' }, 'user-a');
   dropAttachment(a.id);
-  assert.equal(takeAttachments([a.id]).length, 0);
+  assert.equal(takeAttachments([a.id], 'user-a').length, 0);
 });
 
 test('store: maxPerMessage 超過分は取り出されない', () => {
   const ids = [];
-  for (let i = 0; i < 6; i++) ids.push(putAttachment({ kind: 'text', mime: 'text/plain', name: `f${i}.txt`, size: 1, text: 'x' }).id);
-  const got = takeAttachments(ids);
+  for (let i = 0; i < 6; i++) ids.push(putAttachment({ kind: 'text', mime: 'text/plain', name: `f${i}.txt`, size: 1, text: 'x' }, 'user-a').id);
+  const got = takeAttachments(ids, 'user-a');
   assert.equal(got.length, LIMITS.maxPerMessage);
 });
 
 test('store: 保管上限を超えると古いものから退避される', () => {
   const ids = [];
   for (let i = 0; i < 40; i++) {
-    ids.push(putAttachment({ kind: 'text', mime: 'text/plain', name: `cap${i}.txt`, size: 1, text: 'x' }).id);
+    ids.push(putAttachment({ kind: 'text', mime: 'text/plain', name: `cap${i}.txt`, size: 1, text: 'x' }, 'user-a').id);
   }
   // 先頭20件は退避済みのはず（上限24）
-  const early = takeAttachments(ids.slice(0, 10));
+  const early = takeAttachments(ids.slice(0, 10), 'user-a');
   assert.equal(early.length, 0);
-  const rest = takeAttachments(ids.slice(10));
+  const rest = takeAttachments(ids.slice(10), 'user-a');
   assert.ok(rest.length <= 24);
 });
 
@@ -164,6 +164,46 @@ test('extractText: BOM除去・長文切詰', () => {
   const r = extractText(long);
   assert.equal(r.truncated, true);
   assert.equal(r.text.length, LIMITS.textChars);
+});
+
+// --- ユーザー紐付け ---
+
+test('owner: 他ユーザーは添付を消費できない（所有者の添付は残る）', () => {
+  const r = handleUpload('secret.png', 'image/png', PNG, 'user-a');
+  assert.ok(r.ok);
+  const id = r.attachment.id;
+  // user-b が同じIDを指定しても取り出せない
+  assert.equal(takeAttachments([id], 'user-b').length, 0);
+  // 消費されていないので user-a は後から取り出せる
+  const got = takeAttachments([id], 'user-a');
+  assert.equal(got.length, 1);
+  assert.equal(got[0].owner, 'user-a');
+  // 取り出し後は誰も取り出せない
+  assert.equal(takeAttachments([id], 'user-a').length, 0);
+  assert.equal(takeAttachments([id], 'user-b').length, 0);
+});
+
+test('owner: 混在IDでも他人の分はスキップされる', () => {
+  const a = handleUpload('a.txt', 'text/plain', TXT, 'user-a');
+  const b = handleUpload('b.txt', 'text/plain', TXT, 'user-b');
+  const got = takeAttachments([a.attachment.id, b.attachment.id], 'user-a');
+  assert.equal(got.length, 1);
+  assert.equal(got[0].owner, 'user-a');
+  // user-b の添付は消費されず残っている
+  const gotB = takeAttachments([b.attachment.id], 'user-b');
+  assert.equal(gotB.length, 1);
+});
+
+test('owner: ownerなしのアップロードは拒否', () => {
+  const r = handleUpload('x.png', 'image/png', PNG, '');
+  assert.equal(r.ok, false);
+  assert.match(r.error, /認証/);
+});
+
+test('owner: putAttachment にownerが記録される', () => {
+  const a = putAttachment({ kind: 'text', mime: 'text/plain', name: 'o.txt', size: 1, text: 'x' }, 'cloud:42');
+  assert.equal(takeAttachments([a.id], 'local:alice').length, 0);
+  assert.equal(takeAttachments([a.id], 'cloud:42').length, 1);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

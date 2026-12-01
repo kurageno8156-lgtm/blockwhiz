@@ -158,6 +158,11 @@ export class WebServer {
     };
   }
 
+  /** 現在の認証セッションのユーザー識別子。未ログイン時は null。 */
+  private currentCraftmateUser(): string | null {
+    return (this.getAuthSession() || this.getCloudAuthView())?.craftmateUser || null;
+  }
+
   // ---- OAuth トークン自動更新 ----
   // refresh_token を持つプロバイダ（Google/Discord、および expiring tokens が
   // 有効な GitHub）のみ更新する。GitHub OAuth Apps は通常 refresh_token を発行しないため
@@ -1114,12 +1119,14 @@ export class WebServer {
 
     // 添付ファイルのアップロード（生バイナリ。ファイル名/MIMEはヘッダで受け取り内容で検証）
     this.app.post('/api/attachments', (req, res) => {
+      const owner = this.currentCraftmateUser();
+      if (!owner) return res.status(401).json({ error: 'ログインが必要です。' });
       const buf = (req as any).rawBody as Buffer | undefined;
       if (!buf || buf.length === 0) return res.status(400).json({ error: 'ファイルデータが空です。' });
       const rawName = String(req.headers['x-attachment-name'] || 'file');
       let name = rawName;
       try { name = decodeURIComponent(rawName); } catch { /* use raw */ }
-      const result = handleUpload(name, String(req.headers['x-attachment-mime'] || ''), buf);
+      const result = handleUpload(name, String(req.headers['x-attachment-mime'] || ''), buf, owner);
       if (!result.ok) return res.status(400).json({ error: result.error });
       res.json({ attachment: result.attachment });
     });
@@ -1145,9 +1152,11 @@ export class WebServer {
 
     // 添付付きチャットメッセージ → AI応答（テキストのみ返す。部屋への保存はクライアント側）
     this.app.post('/api/chat/attachment-message', async (req, res) => {
+      const owner = this.currentCraftmateUser();
+      if (!owner) return res.status(401).json({ error: 'ログインが必要です。' });
       const text = String(req.body?.text || '');
       const ids = Array.isArray(req.body?.attachmentIds) ? req.body.attachmentIds : [];
-      const atts = takeAttachments(ids.map(String));
+      const atts = takeAttachments(ids.map(String), owner);
       if (atts.length === 0) {
         return res.status(400).json({ error: '有効な添付ファイルがありません。再度アップロードしてください。' });
       }
