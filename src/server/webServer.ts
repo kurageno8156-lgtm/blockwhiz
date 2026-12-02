@@ -521,7 +521,11 @@ export class WebServer {
   }
 
   private loadUpdateToken(): Buffer {
-    const tokenDirectory = path.join(process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || process.cwd(), 'AppData', 'Local'), 'CraftMate');
+    // db.ts と同一のデータディレクトリ規約に合わせる。
+    // 旧実装は LOCALAPPDATA/USERPROFILE 未設定時に process.cwd()（= payload dir）
+    // 配下を指しており、AppImage の読み取り専用 squashfs 等では書き込めず、
+    // updateToken がゼロバッファにフォールバックして Bearer 認証が無効化されていた。
+    const tokenDirectory = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'CraftMate');
     const tokenPath = path.join(tokenDirectory, 'update-token');
     try {
       fs.mkdirSync(tokenDirectory, { recursive: true });
@@ -529,7 +533,12 @@ export class WebServer {
       if (/^[a-f0-9]{64}$/i.test(existing)) return Buffer.from(existing, 'hex');
     } catch { }
     const token = randomBytes(32);
-    fs.writeFileSync(tokenPath, token.toString('hex'), { mode: 0o600 });
+    try {
+      fs.writeFileSync(tokenPath, token.toString('hex'), { mode: 0o600 });
+    } catch {
+      // 永続化に失敗してもプロセス内ではランダムトークンを使う
+      // （ゼロバッファへのフォールバックは既知値になるため禁止）。
+    }
     return token;
   }
 
