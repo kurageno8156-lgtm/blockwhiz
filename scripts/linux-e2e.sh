@@ -18,7 +18,8 @@ mkdir -p "$HOME"
 DATA_DIR="$HOME/AppData/Local/CraftMate"
 
 VERSION="$(node -p "require('./package.json').version")"
-APPIMAGE_PATH="$PWD/electron/dist-installer/BlockWhiz-${VERSION}-linux-x64.AppImage"
+ARCH="${E2E_ARCH:-x64}"
+APPIMAGE_PATH="$PWD/electron/dist-installer/BlockWhiz-${VERSION}-linux-${ARCH}.AppImage"
 [ -f "$APPIMAGE_PATH" ] || { echo "E2E FAIL: AppImage not found: $APPIMAGE_PATH"; exit 1; }
 chmod +x "$APPIMAGE_PATH"
 
@@ -139,7 +140,8 @@ echo "ENV PERSIST (restart): PASS"
 
 # ============ 3. アップデート (PR #22) ============
 # 実 GitHub Release v1.8.0 の資産を使用（自リポジトリの公式リリースURL）
-ASSET_URL="$(release_asset_url 'BlockWhiz-1.8.0-linux-x64.AppImage')"
+ASSET_NAME="BlockWhiz-1.8.0-linux-${ARCH}.AppImage"
+ASSET_URL="$(release_asset_url "$ASSET_NAME")"
 [ -n "$ASSET_URL" ] || fail "could not resolve release asset URL"
 echo "update asset: $ASSET_URL"
 
@@ -171,7 +173,7 @@ echo "$R" | grep -q '"ok":true' || fail "update apply did not succeed: $R"
 
 # アプリ終了→ヘルパーが .new を本体に mv → nohup 再起動、まで待つ。
 # 判定は「.new が消えた」＋「AppImage の sha256 がリリース資産と一致」の2点。
-REL_SHA_URL="$(release_asset_url 'BlockWhiz-1.8.0-linux-x64.AppImage.sha256')"
+REL_SHA_URL="$(release_asset_url "${ASSET_NAME}.sha256")"
 REL_SHA="$(curl -sL "$REL_SHA_URL" | grep -oE '[0-9a-fA-F]{64}' | head -1 | tr 'A-F' 'a-f')"
 [ -n "$REL_SHA" ] || fail "could not fetch release sha256 sidecar"
 
@@ -201,6 +203,38 @@ ls -la "$DATA_DIR" || fail "data dir missing after update"
 grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env content altered by update"
 echo "USER DATA PRESERVED: PASS"
 
+# ============ 5. ポート3000使用中ケース ============
+# 更新後の再起動時にポート3000が別プロセスに占有されているケースを再現する。
+# probeDashboard は HTTP <500 の応答を「ダッシュボード稼働中」とみなして
+# 自サーバーを起動しない設計のため、占有中は craftmate-node が spawn されず、
+# 占有解除後の再起動で復帰することを確認する。
+note "port-busy: foreign HTTP server occupies :3000"
+kill_app
+python3 -m http.server 3000 --bind 127.0.0.1 --directory /tmp > /tmp/bw-dummy.log 2>&1 &
+DUMMY_PID=$!
+sleep 1
+launch_app
+sleep 20
+if pgrep -f 'craftmate-node' > /dev/null; then
+  note "WARN: craftmate-node spawned while port was occupied"
+else
+  echo "craftmate-node not spawned (attached to occupier): as designed"
+fi
+OCCUPIED_RESP="$(curl -s --max-time 3 http://127.0.0.1:3000/api/version || true)"
+echo "occupier /api/version response: $(echo "$OCCUPIED_RESP" | head -c 120)"
+[ -f "$ENV_FILE" ] || fail ".env lost during port-busy test"
+grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env content altered during port-busy test"
+echo "USER DATA INTACT DURING PORT-BUSY: PASS"
+
+note "port-busy recovery: kill occupier + app, relaunch"
+kill "$DUMMY_PID" 2>/dev/null || true
+pkill -f 'http.server 3000' 2>/dev/null || true
+kill_app
+launch_app
+wait_http "$API/api/version" || fail "app did not recover after port freed"
+curl -s "$API/api/version" | jq -e --arg v "$VERSION" '.version == $v' || fail "version mismatch after recovery"
+echo "PORT-BUSY RECOVERY: PASS"
+
 echo "=========================================="
-echo "ALL LINUX E2E CHECKS PASSED"
+echo "ALL LINUX E2E CHECKS PASSED (arch=$ARCH)"
 echo "=========================================="
