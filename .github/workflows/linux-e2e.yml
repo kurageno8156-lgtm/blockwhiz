@@ -1,0 +1,57 @@
+name: Linux AppImage E2E (v1.9.0 candidates)
+
+# 検証専用ブランチ verify/v190-linux 上でのみ実行される。
+# PR #22 (in-app updater) / PR #23 (.env persistence) / PR #25 (sha256 sidecars)
+# をマージした統合ブランチの AppImage を Ubuntu ランナー上で実機検証する。
+# リリース・タグ・main には一切関与しない。
+
+on:
+  push:
+    branches:
+      - verify/v190-linux
+
+jobs:
+  appimage-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Build portable payload (linux x64)
+        run: bash build-release.sh "$(node -p "require('./package.json').version")" linux x64
+
+      - name: Build Electron AppImage (x64)
+        working-directory: electron
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --linux AppImage --x64 \
+            -c.appImage.artifactName='BlockWhiz-${version}-linux-x64.AppImage'
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            libfuse2t64 xvfb xauth curl jq
+
+      - name: Run AppImage E2E
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/linux-e2e.sh
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          echo "=== /tmp/bw-appimage.log ==="; tail -200 /tmp/bw-appimage.log || true
+          echo "=== /tmp/CraftMate_server.log ==="; tail -100 /tmp/CraftMate_server.log || true
+          echo "=== data dir ==="; ls -la "$HOME/AppData/Local/CraftMate" 2>/dev/null || true
+          echo "=== update scripts ==="; ls -la /tmp/craftmate-update-* 2>/dev/null || true
