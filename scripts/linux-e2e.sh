@@ -85,9 +85,10 @@ curl -s -X POST "$API/api/settings" -H 'Content-Type: application/json' \
 sleep 2
 ENV_FILE="$DATA_DIR/.env"
 [ -f "$ENV_FILE" ] || fail ".env not created at $ENV_FILE"
-grep -q 'MC_USERNAME=linuxci' "$ENV_FILE" || fail ".env missing MC_USERNAME=linuxci"
-grep -q 'LLM_PROVIDER=ollama' "$ENV_FILE" || fail ".env missing LLM_PROVIDER"
 echo "--- data dir contents ---"; ls -la "$DATA_DIR"
+cat "$ENV_FILE" | sed 's/=.*/=<redacted>/'   # キー名のみ表示（値は秘密情報を含み得るため）
+grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env missing MC_USERNAME=linuxci"
+grep -qF 'LLM_PROVIDER="ollama"' "$ENV_FILE" || fail ".env missing LLM_PROVIDER"
 [ -f "$DATA_DIR/craftmate.db" ] || note "WARN: craftmate.db not found in $DATA_DIR"
 echo "ENV PERSIST (write): PASS"
 
@@ -99,7 +100,7 @@ S="$(curl -s "$API/api/settings")"
 echo "$S" | jq .
 echo "$S" | jq -e '.username == "linuxci" and .provider == "ollama" and .model == "moondream"' \
   || fail "settings not persisted across restart"
-grep -q 'MC_USERNAME=linuxci' "$ENV_FILE" || fail ".env lost after restart"
+grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env lost after restart"
 echo "ENV PERSIST (restart): PASS"
 
 # ============ 3. アップデート (PR #22) ============
@@ -162,7 +163,7 @@ note "user data preservation check"
 ls -la "$DATA_DIR" || fail "data dir missing after update"
 [ -f "$DATA_DIR/.env" ] || fail ".env lost after update"
 [ -f "$DATA_DIR/craftmate.db" ] || note "WARN: craftmate.db absent (may not have been created yet)"
-grep -q 'MC_USERNAME=linuxci' "$ENV_FILE" || fail ".env content altered by update"
+grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env content altered by update"
 echo "USER DATA PRESERVED: PASS"
 
 echo "=========================================="

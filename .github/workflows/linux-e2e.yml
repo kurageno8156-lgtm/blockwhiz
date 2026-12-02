@@ -53,5 +53,6 @@ jobs:
         run: |
           echo "=== /tmp/bw-appimage.log ==="; tail -200 /tmp/bw-appimage.log || true
           echo "=== /tmp/CraftMate_server.log ==="; tail -100 /tmp/CraftMate_server.log || true
-          echo "=== data dir ==="; ls -la "$HOME/AppData/Local/CraftMate" 2>/dev/null || true
+          echo "=== data dir ==="; ls -la /tmp/bw-e2e-home/AppData/Local/CraftMate 2>/dev/null || true
+          echo "=== .env keys ==="; sed 's/=.*/=<redacted>/' /tmp/bw-e2e-home/AppData/Local/CraftMate/.env 2>/dev/null || true
           echo "=== update scripts ==="; ls -la /tmp/craftmate-update-* 2>/dev/null || true
