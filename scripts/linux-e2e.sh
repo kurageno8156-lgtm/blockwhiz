@@ -35,14 +35,32 @@ fail() { echo "E2E FAIL: $1"; exit 1; }
 note() { echo "== $1"; }
 
 wait_http() {
-  for i in $(seq 1 120); do
-    curl -sf "$1" >/dev/null 2>&1 && return 0
+  local url="$1" waited=0
+  for i in $(seq 1 150); do
+    if curl -sf "$url" >/dev/null 2>&1; then return 0; fi
     sleep 2
+    waited=$((waited + 2))
+    if [ $((i % 15)) -eq 0 ]; then
+      echo "[wait] ${waited}s elapsed for $url"
+      ps -eo pid,etimes,args | grep -iE 'appimage|craftmate|blockwhiz' | grep -v grep | head -10
+    fi
+  done
+  return 1
+}
+
+wait_port_free() {
+  for i in $(seq 1 60); do
+    curl -sf --max-time 2 "http://127.0.0.1:3000/api/version" >/dev/null 2>&1 || return 0
+    sleep 1
   done
   return 1
 }
 
 # --- Xvfb をジョブ全体で維持（更新ヘルパーの nohup 再起動にも DISPLAY が必要）---
+# 更新後の再起動はヘルパースクリプトが `nohup "$TARGET"` で行うため
+# --no-sandbox を引数で渡せない。ELECTRON_DISABLE_SANDBOX で代替する
+# （CI ランナーは unprivileged userns 無効で sandbox が使えないため必須）。
+export ELECTRON_DISABLE_SANDBOX=1
 Xvfb :99 -screen 0 1280x800x24 > /tmp/bw-xvfb.log 2>&1 &
 sleep 1
 export DISPLAY=:99
@@ -51,12 +69,27 @@ launch_app() {
   "$APPIMAGE_PATH" --no-sandbox --remote-debugging-port=$CDP_PORT > /tmp/bw-appimage.log 2>&1 &
 }
 
+dump_procs() {
+  echo "--- processes ---"
+  ps -eo pid,ppid,etimes,args | grep -iE 'appimage|craftmate|blockwhiz|Xvfb' | grep -v grep
+}
+
 kill_app() {
-  pkill -f 'BlockWhiz-.*-linux-x64.AppImage' 2>/dev/null || true
-  pkill -f 'craftmate-desktop' 2>/dev/null || true
-  sleep 2
+  echo "[kill] sending TERM"
   pkill -f 'craftmate-node' 2>/dev/null || true
-  sleep 1
+  pkill -f 'craftmate-desktop' 2>/dev/null || true
+  pkill -f 'AppRun' 2>/dev/null || true
+  pkill -f 'BlockWhiz-.*-linux-x64\.AppImage' 2>/dev/null || true
+  sleep 3
+  echo "[kill] survivors after TERM:"
+  dump_procs
+  pkill -9 -f 'craftmate-node' 2>/dev/null || true
+  pkill -9 -f 'craftmate-desktop' 2>/dev/null || true
+  pkill -9 -f 'AppRun' 2>/dev/null || true
+  pkill -9 -f 'BlockWhiz-.*-linux-x64\.AppImage' 2>/dev/null || true
+  sleep 2
+  dump_procs
+  wait_port_free || echo "[kill] WARN: port 3000 still responding"
 }
 
 # ============ 1. 起動 ============

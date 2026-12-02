@@ -48,6 +48,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/linux-e2e.sh
 
+      - name: Upload E2E logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-e2e-logs
+          path: |
+            /tmp/bw-appimage.log
+            /tmp/CraftMate_server.log
+            /tmp/bw-xvfb.log
+          if-no-files-found: ignore
+
       - name: Dump logs on failure
         if: failure()
         run: |
