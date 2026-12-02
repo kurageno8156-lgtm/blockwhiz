@@ -109,6 +109,16 @@ jobs:
       #     CI での安定ビルドが困難なため対象外とする（docs/PORTABILITY.md 参照）。
       #   - ARM64 は build-windows-arm64 ジョブ（windows-11-arm ランナー）で対応。
 
+      # Linux/macOS と同様に SHA256 sidecar を生成する（改ざん検知・手動照合用）
+      - name: Generate SHA256 checksums (x64)
+        working-directory: electron/dist-installer
+        shell: bash
+        run: |
+          for f in *.exe; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" > "$f.sha256"
+          done
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -161,6 +171,16 @@ jobs:
           npx electron-builder --win nsis portable --arm64 \
             -c.nsis.artifactName='BlockWhiz-Setup-${version}-win-arm64.${ext}' \
             -c.portable.artifactName='BlockWhiz-${version}-win-arm64-portable.${ext}'
+
+      # Linux/macOS と同様に SHA256 sidecar を生成する（改ざん検知・手動照合用）
+      - name: Generate SHA256 checksums (arm64)
+        working-directory: electron/dist-installer
+        shell: bash
+        run: |
+          for f in *.exe; do
+            [ -f "$f" ] || continue
+            sha256sum "$f" > "$f.sha256"
+          done
 
       - name: Upload Windows ARM64 artifacts
         uses: actions/upload-artifact@v4
