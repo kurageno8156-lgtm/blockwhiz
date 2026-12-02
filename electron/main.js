@@ -15,7 +15,7 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
 }
 
 const { app, BrowserWindow, ipcMain, shell, net: electronNet } = require('electron');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -319,15 +319,20 @@ function detectUpdateMode() {
 // ---------- Windows ヘルパースクリプト ----------
 // 実行中の exe/AppImage は上書きできないため、このプロセスの終了を
 // 待ってから置換/インストールする cmd バッチを生成する。
-function writeWindowsUpdateScript(actions, relaunchExe) {
+function writeWindowsUpdateScript(actions, relaunchExe, waitPids) {
   const scriptPath = path.join(os.tmpdir(), `craftmate-update-${process.pid}-${Date.now()}.cmd`);
+  const pids = (Array.isArray(waitPids) && waitPids.length ? waitPids : [process.pid])
+    .filter((p, i, a) => Number.isInteger(p) && p > 0 && a.indexOf(p) === i)
+    .join(',');
   const lines = [
     '@echo off',
-    'set "CM_PID=' + process.pid + '"',
+    'set "CM_PIDS=' + pids + '"',
     // tasklist の "INFO:" メッセージはOS言語でローカライズされるため
     // 言語非依存の PowerShell Wait-Process で終了を待つ
     // （PIDが既に無ければ即時復帰、実行中なら終了までブロック）。
-    'powershell -NoProfile -Command "Wait-Process -Id %CM_PID% -ErrorAction SilentlyContinue"',
+    // Portable 版ではランチャー exe の PID も含め、ファイルロック
+    // が外れてから置換できるようにする。
+    'powershell -NoProfile -Command "Wait-Process -Id %CM_PIDS% -ErrorAction SilentlyContinue"',
     // killServer の SIGKILL フォールバック(3s)をカバーしつつ、
     // サーバー子プロセスがポートを解放するまで能動的に待機する
     // （payload 内 DLL のロックによるインストール失敗を防ぐ）。
@@ -361,8 +366,37 @@ function spawnDetached(scriptPath, shell) {
 const q = (p) => '"' + String(p).replace(/"/g, '') + '"';
 
 // ---------- Windows Portable 更新 ----------
-// process.execPath が portable exe 本体。`<exe>.new` にDL→検証→
-// 終了後に置換して再起動する。
+// process.execPath は一時展開ディレクトリ内の内部 exe を指し、
+// ランチャー終了時にディレクトリごと削除されるため、そこに
+// ステージングしても更新ファイルが失われる。実際に置き換える
+// べきなのはユーザーが起動するポータブル exe 本体（親プロセス）
+// なので、そのパスを解決する。
+function resolvePortableLauncherPath() {
+  const dir = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (!dir || process.platform !== 'win32') return null;
+  try {
+    // 親プロセスを最大4段たどり、PORTABLE_EXECUTABLE_DIR 直下の
+    // .exe（= ユーザーが起動したポータブルランチャー）を探す。
+    // ランチャーが cmd 経由で子を起動する場合に備えて祖先を走査する。
+    let pid = process.ppid;
+    const targetDir = path.resolve(dir).toLowerCase();
+    for (let i = 0; i < 4 && pid; i++) {
+      const curPid = pid;
+      const out = execFileSync('powershell.exe', [
+        '-NoProfile', '-Command',
+        `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${curPid}"; if($p){ "$($p.ExecutablePath)|$($p.ParentProcessId)" }`,
+      ], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (!out) return null;
+      const [exePath, ppidStr] = out.split('|');
+      const p = (exePath || '').replace(/^"|"$/g, '');
+      pid = parseInt(ppidStr, 10) || 0;
+      if (!p || !p.toLowerCase().endsWith('.exe') || !fs.existsSync(p)) continue;
+      if (path.dirname(p).toLowerCase() === targetDir) return { path: p, pid: curPid };
+    }
+    return null;
+  } catch (_) { return null; }
+}
+
 async function applyPortableUpdate(opts) {
   if (process.platform !== 'win32') return { ok: false, error: 'windows-only' };
   if (!process.env.PORTABLE_EXECUTABLE_DIR) {
@@ -374,7 +408,11 @@ async function applyPortableUpdate(opts) {
     return { ok: false, error: 'ダウンロードURLが公式リリースではありません: ' + (e && e.message) };
   }
 
-  const target = process.execPath;
+  const launcher = resolvePortableLauncherPath();
+  if (!launcher) {
+    return { ok: false, manual: true, error: 'portable-launcher-not-found', downloadUrl };
+  }
+  const target = launcher.path;
   const staging = target + '.new';
   sendUpdateProgress('download', 0);
   try {
@@ -395,7 +433,7 @@ async function applyPortableUpdate(opts) {
     const scriptPath = writeWindowsUpdateScript([
       'move /Y ' + q(staging) + ' ' + q(target) + ' >nul',
       'start "" ' + q(target),
-    ]);
+    ], target, [process.pid, launcher.pid]);
     spawnDetached(scriptPath);
     setTimeout(() => { app.exit(0); }, 800);
     return { ok: true };
