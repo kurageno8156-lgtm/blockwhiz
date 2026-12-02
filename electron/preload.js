@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('craftmateInstaller', {
 
 contextBridge.exposeInMainWorld('craftmateUpdate', {
   apply: (opts) => ipcRenderer.invoke('craftmate:update:apply', opts),
+  cancel: () => ipcRenderer.invoke('craftmate:update:cancel'),
   onProgress: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('craftmate:update-progress', handler);

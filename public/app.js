@@ -232,22 +232,37 @@ async function applyUpdateViaIpc(info, onProgress) {
   const result = await window.craftmateUpdate.apply({
     downloadUrl: info.downloadUrl,
     latestVersion: info.latestVersion,
+    expectedSha256: info.assetDigest || null,
   });
+  // 自動更新非対応モード（macOS未署名DMG / deb / tar.gz / 開発環境）:
+  // 正しいアセットのダウンロードページを開いて手動更新へ誘導する。
+  if (result && result.manual) {
+    window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+    return 'manual';
+  }
+  if (result && result.cancelled) {
+    throw new Error(translate('updateCancelled'));
+  }
   if (!result || result.ok !== true) {
     throw new Error((result && result.error) || translate('updateFailed'));
   }
+  return 'ok';
 }
 
 // 既存のアップデート処理を実行する共通関数（バナー・設定ダイアログ共用）。
-// - Electron IPC がある場合: アプリ内更新（ダウンロード→検証→置換→再起動）
-// - Windows: /api/launch-updater で CraftMate_Updater.exe を起動
-// - Linux/macOS: 自OS用アセットまたはリリースページをブラウザで開く
+// - Electron IPC がある場合: アプリ内更新（DL→SHA256検証→適用→再起動）
+//   updateMode='manual'（macOS DMG / deb / tar.gz 等）は IPC を使わず手動DL
+// - Windows旧ペイロード: /api/launch-updater で CraftMate_Updater.exe を起動
+// - その他: 自OS用アセットまたはリリースページをブラウザで開く
 // 成功時は updatePending=true。失敗時は例外を投げる。
 async function performPlatformUpdate(info, onProgress) {
-  if (window.craftmateUpdate && typeof window.craftmateUpdate.apply === 'function' && info.downloadUrl) {
-    await applyUpdateViaIpc(info, onProgress);
+  const ipcCapable = window.craftmateUpdate && typeof window.craftmateUpdate.apply === 'function';
+  const autoMode = !info.updateMode || info.updateMode !== 'manual';
+  if (ipcCapable && info.downloadUrl && autoMode) {
+    const r = await applyUpdateViaIpc(info, onProgress);
+    if (r === 'manual') return 'manual'; // 手動DLを開いた（更新は未適用）
     updatePending = true;
-    return;
+    return 'ok';
   }
   if (info.platform === 'win32') {
     const response = await fetchWithLocalSettingsAuth('/api/launch-updater', {
@@ -265,6 +280,7 @@ async function performPlatformUpdate(info, onProgress) {
   }
   // Linux/macOS/その他: 自OS用アセット（またはリリースページ）をブラウザで開く
   window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+  return 'manual';
 }
 
 async function applyUpdateFromBanner() {
@@ -278,7 +294,9 @@ async function applyUpdateFromBanner() {
   try {
     await performPlatformUpdate(info, (d) => {
       if (!updateBannerText) return;
-      if (d.phase === 'verify' || d.phase === 'replace') {
+      if (d.phase === 'verify') {
+        updateBannerText.textContent = translate('updateVerifying');
+      } else if (d.phase === 'replace') {
         updateBannerText.textContent = translate('updateApplying');
       } else {
         updateBannerText.textContent = translate('updateDownloading') + ' ' + (d.percent || 0) + '%';
@@ -439,24 +457,40 @@ async function runUpdateCheck() {
   }
 }
 
+// アプリ内更新（IPC）のダウンロード中に表示するキャンセルボタン。
+// 進捗表示のたびに actions が再描画されるため、その都度付け直す。
+function appendUpdateCancelButton() {
+  if (!updateDialogActions) return;
+  if (!(window.craftmateUpdate && typeof window.craftmateUpdate.cancel === 'function')) return;
+  const cancelBtn = updateDialogButton(translate('updateCancel'), false, () => {
+    try { window.craftmateUpdate.cancel(); } catch (_) { }
+  });
+  cancelBtn.id = 'update-dialog-cancel';
+  updateDialogActions.appendChild(cancelBtn);
+}
+
 async function applyUpdateFromDialog(info) {
   if (!info || updateApplyBusy) return;
   updateApplyBusy = true;
   if (updateDialogActions) {
     updateDialogActions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    if (info.updateMode !== 'manual') appendUpdateCancelButton();
   }
   try {
-    await performPlatformUpdate(info, (d) => {
+    const updateResult = await performPlatformUpdate(info, (d) => {
       if (!updateDialogBody) return;
       updateDialogClear();
-      updateDialogBody.appendChild(updateDialogMessage(
-        (d.phase === 'verify' || d.phase === 'replace')
-          ? translate('updateApplying')
-          : translate('updateDownloading') + ' ' + (d.percent || 0) + '%'));
+      const phaseText = d.phase === 'verify' ? translate('updateVerifying')
+        : d.phase === 'replace' ? translate('updateApplying')
+        : translate('updateDownloading') + ' ' + (d.percent || 0) + '%';
+      updateDialogBody.appendChild(updateDialogMessage(phaseText));
+      appendUpdateCancelButton();
     });
     updateApplyBusy = false;
     closeUpdateDialog();
-    showSettingsMessage(translate('updaterLaunched'), 'success');
+    showSettingsMessage(
+      updateResult === 'manual' ? translate('updateManualOpened') : translate('updaterLaunched'),
+      'success');
   } catch (error) {
     updateApplyBusy = false;
     updateDialogClear();

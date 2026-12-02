@@ -15,7 +15,7 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
 }
 
 const { app, BrowserWindow, ipcMain, shell, net: electronNet } = require('electron');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -181,11 +181,21 @@ function sweepPayloadProcesses() {
   }, 3000).unref();
 }
 
-// ---------- AppImage アプリ内アップデート ----------
-// AppImage は実行中のファイルを上書きできないため、
-// 新バージョンを `<AppImage>.new` にダウンロードし、
-// 脱出シェルスクリプトがこのプロセスの終了を待ってから
-// 置き換えて再起動する方式を取る。
+// ---------- アプリ内アップデート ----------
+// 方式は配布形式ごとに異なる:
+//   Linux AppImage: `<AppImage>.new` にDL→SHA256検証→シェルスクリプトが
+//     プロセス終了を待って置換→再起動（実行中ファイルは上書き不可のため）
+//   Windows Portable: `<exe>.new` にDL→検証→cmdヘルパーが終了待ち→
+//     置換→再起動（同上）
+//   Windows NSIS: Setup.exe を %TEMP% にDL→検証→cmdヘルパーが終了待ち→
+//     `setup /S` でサイレントインストール→アプリを再起動
+//   macOS / その他: 未署名DMG等のため自動更新非対応（manual）
+// いずれも「ユーザーが更新ボタンを押した後」のみ実行し、
+// ダウンロード・検証・適用の各段階で進捗を送信する。
+let activeUpdateAbort = null;
+let activeUpdateReader = null;
+let updateCancelRequested = false;
+
 function sendUpdateProgress(phase, percent, extra) {
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -205,17 +215,48 @@ function sha256File(filePath) {
   });
 }
 
+// ダウンロードURLは公式 GitHub Release のみ許可する（多層防御）。
+// browser_download_url は github.com を指し、実ファイルは
+// *.githubusercontent.com へリダイレクトされる。
+function assertOfficialDownloadUrl(url) {
+  let u;
+  try { u = new URL(String(url || '')); } catch { throw new Error('invalid download url'); }
+  if (u.protocol !== 'https:') throw new Error('download url must use https');
+  const h = u.hostname.toLowerCase();
+  const ok = h === 'github.com' || h === 'www.github.com' ||
+    h === 'github.githubassets.com' || h.endsWith('.githubusercontent.com');
+  if (!ok) throw new Error('download url host is not an official GitHub host: ' + h);
+  return u.toString();
+}
+
 async function downloadToFile(url, destPath, onProgress) {
   const res = await electronNet.fetch(url, { redirect: 'follow' });
   if (!res.ok || !res.body) {
     throw new Error('download failed: HTTP ' + res.status);
   }
+  // リダイレクト後の最終URLも公式GitHubホストか検証する
+  // （github.com → *.githubusercontent.com への正規リダイレクトは許可）。
+  try {
+    const finalUrl = res.url || url;
+    const h = new URL(finalUrl).hostname.toLowerCase();
+    const okHost = h === 'github.com' || h === 'www.github.com' ||
+      h === 'github.githubassets.com' || h.endsWith('.githubusercontent.com');
+    if (!okHost) throw new Error('redirected download host is not an official GitHub host: ' + h);
+  } catch (e) {
+    if (e && e.message && e.message.startsWith('redirected download host')) throw e;
+    // URL parse失敗時はフェッチ自体が失敗しているはずなので握りつぶす
+  }
   const total = Number(res.headers.get('content-length')) || 0;
   const out = fs.createWriteStream(destPath);
   const reader = res.body.getReader();
+  activeUpdateReader = reader;
   let received = 0;
   try {
     for (;;) {
+      if (updateCancelRequested || (activeUpdateAbort && activeUpdateAbort.aborted)) {
+        try { await reader.cancel(); } catch (_) { }
+        throw new Error('update-cancelled');
+      }
       const { done, value } = await reader.read();
       if (done) break;
       out.write(Buffer.from(value));
@@ -223,20 +264,266 @@ async function downloadToFile(url, destPath, onProgress) {
       if (onProgress && total > 0) onProgress(received / total);
     }
   } finally {
+    activeUpdateReader = null;
     await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
   }
   return received;
 }
 
-async function applyAppImageUpdate(opts) {
-  if (process.platform !== 'linux') return { ok: false, error: 'このプラットフォームではアプリ内更新を利用できません。' };
-  // AppImage 実行時は APPIMAGE 環境変数に実ファイルのパスが入る。
-  // フォールバックとして APPDIR（実行中のマウントポイント）からは
-  // 本体パスを復元できないため、APPIMAGE 必須とする。
-  const appImage = process.env.APPIMAGE;
-  if (!appImage) return { ok: false, error: 'AppImage 形式でのみ自動更新できます。deb / tarball 版は最新の AppImage を手動でダウンロードしてください。' };
+// 期待SHA256（hex）を解決する。優先順:
+//   1. opts.expectedSha256（/api/version/check が GitHub API の digest から供給）
+//   2. `<asset>.sha256` ファイルのフェッチ（Linux AppImage 等の既存方式）
+// どちらも得られない場合は null（検証不能 → 呼び出し側で中止）。
+async function resolveExpectedSha256(downloadUrl, explicit) {
+  if (explicit && /^[0-9a-f]{64}$/i.test(String(explicit))) {
+    return String(explicit).toLowerCase();
+  }
+  const shaUrl = downloadUrl.replace(/([^/?#]+)(\?[^#]*)?$/, '$1.sha256$2');
+  try {
+    const shaRes = await electronNet.fetch(shaUrl, { redirect: 'follow' });
+    if (shaRes.ok) {
+      const text = await shaRes.text();
+      const m = String(text).match(/[0-9a-fA-F]{64}/);
+      if (m) return m[0].toLowerCase();
+    }
+  } catch (e) {
+    console.warn('[CraftMate] sha256 sidecar fetch failed:', e && e.message);
+  }
+  return null;
+}
+
+// ダウンロード済みファイルのSHA256を検証する。
+// 期待値が解決できない/不一致の場合は false（呼び出し側で中止・削除）。
+async function verifyDownloadedFile(staging, expectedSha256) {
+  sendUpdateProgress('verify', 0);
+  const actual = await sha256File(staging);
+  return actual === expectedSha256;
+}
+
+function cleanupFile(p) { try { fs.unlinkSync(p); } catch (_) { } }
+
+// 実行中の配布形式から更新モードを判定。
+// 'nsis' | 'portable' | 'appimage' | 'manual'
+function detectUpdateMode() {
+  if (!app.isPackaged) return 'manual';
+  if (process.platform === 'win32') {
+    return process.env.PORTABLE_EXECUTABLE_DIR ? 'portable' : 'nsis';
+  }
+  if (process.platform === 'linux') {
+    return process.env.APPIMAGE ? 'appimage' : 'manual';
+  }
+  // macOS は未署名DMGのためアプリ内更新非対応
+  return 'manual';
+}
+
+// ---------- Windows ヘルパースクリプト ----------
+// 実行中の exe/AppImage は上書きできないため、このプロセスの終了を
+// 待ってから置換/インストールする cmd バッチを生成する。
+function writeWindowsUpdateScript(actions, relaunchExe, waitPids) {
+  const scriptPath = path.join(os.tmpdir(), `craftmate-update-${process.pid}-${Date.now()}.cmd`);
+  const pids = (Array.isArray(waitPids) && waitPids.length ? waitPids : [process.pid])
+    .filter((p, i, a) => Number.isInteger(p) && p > 0 && a.indexOf(p) === i)
+    .join(',');
+  const lines = [
+    '@echo off',
+    'set "CM_PIDS=' + pids + '"',
+    // tasklist の "INFO:" メッセージはOS言語でローカライズされるため
+    // 言語非依存の PowerShell Wait-Process で終了を待つ
+    // （PIDが既に無ければ即時復帰、実行中なら終了までブロック）。
+    // Portable 版ではランチャー exe の PID も含め、ファイルロック
+    // が外れてから置換できるようにする。
+    'powershell -NoProfile -Command "Wait-Process -Id %CM_PIDS% -ErrorAction SilentlyContinue"',
+    // killServer の SIGKILL フォールバック(3s)をカバーしつつ、
+    // サーバー子プロセスがポートを解放するまで能動的に待機する
+    // （payload 内 DLL のロックによるインストール失敗を防ぐ）。
+    // 60秒待っても解放されない場合は更新を中止し旧アプリを再起動する
+    // （旧 exe/AppImage は未置換のため安全に起動できる）。
+    'powershell -NoProfile -Command "$d=(Get-Date).AddSeconds(60); $ok=$false; while((Get-Date)-lt $d){ try{ $c=New-Object Net.Sockets.TcpClient; $c.Connect(\'127.0.0.1\',3000); $c.Close(); Start-Sleep -Milliseconds 400 }catch{ $ok=$true; break } }; if($ok){exit 0}else{exit 1}"',
+    'if errorlevel 1 goto cm_server_busy',
+    ...actions,
+    'goto cm_done',
+    ':cm_server_busy',
+    'start "" ' + q(relaunchExe || process.execPath),
+    ':cm_done',
+    // バッチ自身を削除（goto トリックでハンドルを解放してから削除）
+    '(goto) 2>nul & del "%~f0"',
+    '',
+  ];
+  fs.writeFileSync(scriptPath, lines.join('\r\n'));
+  return scriptPath;
+}
+
+function spawnDetached(scriptPath, shell) {
+  const child = spawn(shell || 'cmd.exe', shell ? [scriptPath] : ['/d', '/c', scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+  return child;
+}
+
+const q = (p) => '"' + String(p).replace(/"/g, '') + '"';
+
+// ---------- Windows Portable 更新 ----------
+// process.execPath は一時展開ディレクトリ内の内部 exe を指し、
+// ランチャー終了時にディレクトリごと削除されるため、そこに
+// ステージングしても更新ファイルが失われる。実際に置き換える
+// べきなのはユーザーが起動するポータブル exe 本体（親プロセス）
+// なので、そのパスを解決する。
+function resolvePortableLauncherPath() {
+  const dir = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (!dir || process.platform !== 'win32') return null;
+  try {
+    // 親プロセスを最大4段たどり、PORTABLE_EXECUTABLE_DIR 直下の
+    // .exe（= ユーザーが起動したポータブルランチャー）を探す。
+    // ランチャーが cmd 経由で子を起動する場合に備えて祖先を走査する。
+    let pid = process.ppid;
+    const targetDir = path.resolve(dir).toLowerCase();
+    for (let i = 0; i < 4 && pid; i++) {
+      const curPid = pid;
+      const out = execFileSync('powershell.exe', [
+        '-NoProfile', '-Command',
+        `$p=Get-CimInstance Win32_Process -Filter "ProcessId=${curPid}"; if($p){ "$($p.ExecutablePath)|$($p.ParentProcessId)" }`,
+      ], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (!out) return null;
+      const [exePath, ppidStr] = out.split('|');
+      const p = (exePath || '').replace(/^"|"$/g, '');
+      pid = parseInt(ppidStr, 10) || 0;
+      if (!p || !p.toLowerCase().endsWith('.exe') || !fs.existsSync(p)) continue;
+      if (path.dirname(p).toLowerCase() === targetDir) return { path: p, pid: curPid };
+    }
+    return null;
+  } catch (_) { return null; }
+}
+
+async function applyPortableUpdate(opts) {
+  if (process.platform !== 'win32') return { ok: false, error: 'windows-only' };
+  if (!process.env.PORTABLE_EXECUTABLE_DIR) {
+    return { ok: false, error: 'Portable 版でのみ自動更新できます。NSIS 版または最新インストーラーを手動でダウンロードしてください。' };
+  }
   const downloadUrl = opts && opts.downloadUrl;
   if (!downloadUrl) return { ok: false, error: 'ダウンロードURLが取得できませんでした。' };
+  try { assertOfficialDownloadUrl(downloadUrl); } catch (e) {
+    return { ok: false, error: 'ダウンロードURLが公式リリースではありません: ' + (e && e.message) };
+  }
+
+  const launcher = resolvePortableLauncherPath();
+  if (!launcher) {
+    return { ok: false, manual: true, error: 'portable-launcher-not-found', downloadUrl };
+  }
+  const target = launcher.path;
+  const staging = target + '.new';
+  sendUpdateProgress('download', 0);
+  try {
+    await downloadToFile(downloadUrl, staging, (ratio) => {
+      sendUpdateProgress('download', Math.round(ratio * 100));
+    });
+    const expected = await resolveExpectedSha256(downloadUrl, opts && opts.expectedSha256);
+    if (!expected) {
+      cleanupFile(staging);
+      return { ok: false, error: 'チェックサムを取得できないため更新を中止しました。手動で最新版をダウンロードしてください。', manual: true };
+    }
+    if (!await verifyDownloadedFile(staging, expected)) {
+      cleanupFile(staging);
+      return { ok: false, error: 'ダウンロードしたファイルのハッシュ検証に失敗しました（破損または改ざんの可能性）。更新を中止しました。' };
+    }
+    sendUpdateProgress('replace', 0);
+
+    const scriptPath = writeWindowsUpdateScript([
+      'move /Y ' + q(staging) + ' ' + q(target) + ' >nul',
+      'start "" ' + q(target),
+    ], target, [process.pid, launcher.pid]);
+    spawnDetached(scriptPath);
+    setTimeout(() => { app.exit(0); }, 800);
+    return { ok: true };
+  } catch (e) {
+    cleanupFile(staging);
+    return { ok: false, error: String((e && e.message) || e), cancelled: (e && e.message) === 'update-cancelled' };
+  }
+}
+
+// ---------- Windows NSIS 更新 ----------
+// Setup.exe を %TEMP% にDL→SHA256検証→終了後に `setup /S` で
+// サイレントインストール→アプリを再起動する。
+async function applyNsisUpdate(opts) {
+  if (process.platform !== 'win32') return { ok: false, error: 'windows-only' };
+  const downloadUrl = opts && opts.downloadUrl;
+  if (!downloadUrl) return { ok: false, error: 'ダウンロードURLが取得できませんでした。' };
+  try { assertOfficialDownloadUrl(downloadUrl); } catch (e) {
+    return { ok: false, error: 'ダウンロードURLが公式リリースではありません: ' + (e && e.message) };
+  }
+
+  const version = String((opts && opts.latestVersion) || 'latest').replace(/[^0-9A-Za-z.\-]/g, '');
+  const setupPath = path.join(os.tmpdir(), `BlockWhiz-Setup-${version}-win-${process.arch}.exe`);
+  sendUpdateProgress('download', 0);
+  try {
+    await downloadToFile(downloadUrl, setupPath, (ratio) => {
+      sendUpdateProgress('download', Math.round(ratio * 100));
+    });
+    const expected = await resolveExpectedSha256(downloadUrl, opts && opts.expectedSha256);
+    if (!expected) {
+      cleanupFile(setupPath);
+      return { ok: false, error: 'チェックサムを取得できないため更新を中止しました。手動で最新版をインストールしてください。', manual: true };
+    }
+    if (!await verifyDownloadedFile(setupPath, expected)) {
+      cleanupFile(setupPath);
+      return { ok: false, error: 'ダウンロードしたファイルのハッシュ検証に失敗しました（破損または改ざんの可能性）。更新を中止しました。' };
+    }
+    sendUpdateProgress('replace', 0);
+
+    // .env（設定・APIキー）は resources/payload/.env＝インストール先内にある。
+    // NSIS の上書きインストールで削除される可能性があるため、終了前に
+    // %TEMP% へ退避し、インストール完了後に復元する。
+    const envFile = path.join(process.resourcesPath || '', 'payload', '.env');
+    const envBackup = path.join(os.tmpdir(), `craftmate-env-backup-${process.pid}`);
+    let envBackedUp = false;
+    try {
+      if (fs.existsSync(envFile)) {
+        fs.copyFileSync(envFile, envBackup);
+        envBackedUp = true;
+      }
+    } catch (e) {
+      console.warn('[CraftMate] .env backup for update failed:', e && e.message);
+    }
+
+    const actions = [
+      'start "" /wait ' + q(setupPath) + ' /S',
+    ];
+    if (envBackedUp) {
+      actions.push('if not exist ' + q(path.dirname(envFile)) + ' mkdir ' + q(path.dirname(envFile)));
+      actions.push('copy /Y ' + q(envBackup) + ' ' + q(envFile) + ' >nul');
+    }
+    actions.push(
+      'start "" ' + q(process.execPath),
+      'del ' + q(setupPath) + ' 2>nul',
+    );
+    if (envBackedUp) actions.push('del ' + q(envBackup) + ' 2>nul');
+
+    const scriptPath = writeWindowsUpdateScript(actions);
+    spawnDetached(scriptPath);
+    setTimeout(() => { app.exit(0); }, 800);
+    return { ok: true };
+  } catch (e) {
+    cleanupFile(setupPath);
+    return { ok: false, error: String((e && e.message) || e), cancelled: (e && e.message) === 'update-cancelled' };
+  }
+}
+
+// ---------- AppImage アプリ内アップデート ----------
+// AppImage は実行中のファイルを上書きできないため、
+// 新バージョンを `<AppImage>.new` にダウンロードし、
+// 脱出シェルスクリプトがこのプロセスの終了を待ってから
+// 置き換えて再起動する方式を取る。
+async function applyAppImageUpdate(opts) {
+  if (process.platform !== 'linux') return { ok: false, error: 'このプラットフォームではアプリ内更新を利用できません。' };
+  const appImage = process.env.APPIMAGE;
+  if (!appImage) return { ok: false, error: 'AppImage 形式でのみ自動更新できます。deb / tarball 版は最新の AppImage を手動でダウンロードしてください。', manual: true };
+  const downloadUrl = opts && opts.downloadUrl;
+  if (!downloadUrl) return { ok: false, error: 'ダウンロードURLが取得できませんでした。' };
+  try { assertOfficialDownloadUrl(downloadUrl); } catch (e) {
+    return { ok: false, error: 'ダウンロードURLが公式リリースではありません: ' + (e && e.message) };
+  }
 
   const target = appImage;
   const staging = target + '.new';
@@ -247,25 +534,17 @@ async function applyAppImageUpdate(opts) {
       sendUpdateProgress('download', Math.round(ratio * 100));
     });
 
-    // SHA256 検証: リリースに `<asset>.sha256` があれば必ず照合する。
-    // 無い場合は警告ログのみで続行（旧リリース互換）。
-    const shaUrl = downloadUrl.replace(/([^/?#]+)(\?[^#]*)?$/, '$1.sha256$2');
-    try {
-      const shaRes = await electronNet.fetch(shaUrl, { redirect: 'follow' });
-      if (shaRes.ok) {
-        const text = await shaRes.text();
-        const expected = (String(text).match(/[0-9a-fA-F]{64}/) || [''])[0].toLowerCase();
-        if (expected) {
-          sendUpdateProgress('verify', 0);
-          const actual = await sha256File(staging);
-          if (actual !== expected) {
-            try { fs.unlinkSync(staging); } catch (_) { }
-            return { ok: false, error: 'ダウンロードしたファイルのハッシュ検証に失敗しました（破損または改ざんの可能性）。更新を中止しました。' };
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('[CraftMate] sha256 check skipped:', e && e.message);
+    // SHA256 検証は必須。GitHub API の digest または `<asset>.sha256`
+    // サイドカーから期待値を解決できない場合は中止する
+    // （検証なしの適用は改ざん検知ができないため許可しない）。
+    const expected = await resolveExpectedSha256(downloadUrl, opts && opts.expectedSha256);
+    if (!expected) {
+      cleanupFile(staging);
+      return { ok: false, error: 'チェックサムを取得できないため更新を中止しました。手動で最新版をダウンロードしてください。', manual: true };
+    }
+    if (!await verifyDownloadedFile(staging, expected)) {
+      cleanupFile(staging);
+      return { ok: false, error: 'ダウンロードしたファイルのハッシュ検証に失敗しました（破損または改ざんの可能性）。更新を中止しました。' };
     }
 
     fs.chmodSync(staging, 0o755);
@@ -296,13 +575,42 @@ async function applyAppImageUpdate(opts) {
     setTimeout(() => { app.exit(0); }, 800);
     return { ok: true };
   } catch (e) {
-    try { fs.unlinkSync(staging); } catch (_) { }
-    return { ok: false, error: String((e && e.message) || e) };
+    cleanupFile(staging);
+    return { ok: false, error: String((e && e.message) || e), cancelled: (e && e.message) === 'update-cancelled' };
   }
 }
 
+// ---------- 更新 IPC ----------
+async function applyDesktopUpdate(opts) {
+  const mode = detectUpdateMode();
+  if (mode === 'appimage') return applyAppImageUpdate(opts);
+  if (mode === 'portable') return applyPortableUpdate(opts);
+  if (mode === 'nsis') return applyNsisUpdate(opts);
+  // manual: 自動更新非対応（macOS未署名DMG, deb/tar.gz, 開発環境等）
+  return { ok: false, manual: true, error: 'manual-update-required', downloadUrl: opts && opts.downloadUrl };
+}
+
 function registerUpdateIpc() {
-  ipcMain.handle('craftmate:update:apply', (_event, opts) => applyAppImageUpdate(opts));
+  ipcMain.handle('craftmate:update:apply', async (_event, opts) => {
+    activeUpdateAbort = new AbortController();
+    updateCancelRequested = false;
+    try {
+      return await applyDesktopUpdate(opts);
+    } finally {
+      activeUpdateAbort = null;
+      activeUpdateReader = null;
+      updateCancelRequested = false;
+    }
+  });
+  ipcMain.handle('craftmate:update:cancel', () => {
+    if (activeUpdateAbort || activeUpdateReader || updateCancelRequested) {
+      updateCancelRequested = true;
+      if (activeUpdateAbort) activeUpdateAbort.abort();
+      if (activeUpdateReader) { try { activeUpdateReader.cancel().catch(() => { }); } catch (_) { } }
+      return { ok: true };
+    }
+    return { ok: false };
+  });
 }
 
 // ---------- GUI インストーラー（--install / --uninstall） ----------
