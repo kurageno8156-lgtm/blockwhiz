@@ -165,31 +165,32 @@ echo "UPDATE NO-CHECKSUM ABORT: PASS"
 
 # 3c. 正常系: sidecar SHA256 検証 → .new → スクリプト置換 → 再起動
 note "update test: real AppImage update E2E"
-BEFORE_MTIME="$(stat -c %Y "$APPIMAGE_PATH")"
 R="$(node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\"}")"
 echo "apply result: $R"
 echo "$R" | grep -q '"ok":true' || fail "update apply did not succeed: $R"
 
-# アプリ終了→ヘルパーが置換→nohup 再起動を待つ（DL済みなので置換は速いが余裕を持つ）
-V=""
-for i in $(seq 1 90); do
-  V="$(curl -s "$API/api/version" 2>/dev/null || true)"
-  [ -n "$V" ] && break
-  sleep 2
-done
-[ -n "$V" ] || { tail -120 /tmp/bw-appimage.log; fail "app did not come back after update"; }
-echo "post-update /api/version: $V"
-echo "$V" | jq -e --arg v "$VERSION" '.version == $v and .platform == "linux"' || fail "post-update version mismatch"
-[ ! -e "$APPIMAGE_PATH.new" ] || fail ".new staging file not cleaned after update"
-AFTER_MTIME="$(stat -c %Y "$APPIMAGE_PATH")"
-[ "$AFTER_MTIME" != "$BEFORE_MTIME" ] || note "WARN: AppImage mtime unchanged (same-version replace may keep mtime? verify content)"
-# 実際に置換されたか: サイズがリリース資産と一致するかはDL側で保証。sha256 sidecar と照合
+# アプリ終了→ヘルパーが .new を本体に mv → nohup 再起動、まで待つ。
+# 判定は「.new が消えた」＋「AppImage の sha256 がリリース資産と一致」の2点。
 REL_SHA_URL="$(release_asset_url 'BlockWhiz-1.8.0-linux-x64.AppImage.sha256')"
 REL_SHA="$(curl -sL "$REL_SHA_URL" | grep -oE '[0-9a-fA-F]{64}' | head -1 | tr 'A-F' 'a-f')"
-LOCAL_SHA="$(sha256sum "$APPIMAGE_PATH" | awk '{print $1}')"
-echo "release sha256: $REL_SHA"
-echo "local   sha256: $LOCAL_SHA"
-[ "$REL_SHA" = "$LOCAL_SHA" ] || fail "replaced AppImage sha256 does not match release asset"
+[ -n "$REL_SHA" ] || fail "could not fetch release sha256 sidecar"
+
+REPLACED=0
+for i in $(seq 1 90); do
+  if [ ! -e "$APPIMAGE_PATH.new" ]; then
+    LOCAL_SHA="$(sha256sum "$APPIMAGE_PATH" | awk '{print $1}')"
+    if [ "$LOCAL_SHA" = "$REL_SHA" ]; then REPLACED=1; break; fi
+  fi
+  sleep 2
+done
+[ "$REPLACED" = "1" ] || { tail -120 /tmp/bw-appimage.log; fail "AppImage was not replaced by update helper"; }
+echo "AppImage replaced and sha256 verified: $LOCAL_SHA"
+
+# 再起動したアプリの応答を確認（同バージョン同士のため sha256 で置換を担保済み）
+wait_http "$API/api/version" || { tail -120 /tmp/bw-appimage.log; fail "app did not come back after update"; }
+V="$(curl -s "$API/api/version")"
+echo "post-update /api/version: $V"
+echo "$V" | jq -e --arg v "$VERSION" '.version == $v and .platform == "linux"' || fail "post-update version mismatch"
 echo "UPDATE E2E (replace+relaunch): PASS"
 
 # ============ 4. ユーザーデータ保護 ============
