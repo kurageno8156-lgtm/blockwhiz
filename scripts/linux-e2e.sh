@@ -127,6 +127,7 @@ echo "ENV PERSIST (write): PASS"
 
 note "restart app and verify settings retained"
 kill_app
+launch_app
 wait_http "$API/api/version" || fail "app did not restart"
 curl -s "$API/api/version" | jq -e --arg v "$VERSION" '.version == $v' || fail "version after restart"
 S="$(curl -s "$API/api/settings")"
