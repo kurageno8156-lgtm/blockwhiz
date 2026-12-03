@@ -74,7 +74,7 @@
     ctx.fillText('S', cx, w - 4);
 
     const st = lastStatus && lastStatus.status;
-    if (!st || !st.position) {
+    if (!lastStatus || lastStatus.connected === false || !st || !st.position) {
       drawOffline();
       return;
     }
