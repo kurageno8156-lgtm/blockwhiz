@@ -28,6 +28,30 @@ socket.on('connect_error', (err) => {
   console.error('[UI] Socket.IO connection error:', err);
 });
 
+// ---- UI モーション設定（アニメーション ON/OFF・動きを減らす）----
+// 正はサーバーの .env（UI_ANIMATIONS / UI_REDUCED_MOTION）。
+// localStorage は /api/status 到着前の初回描画フラッシュ防止キャッシュ。
+const UI_PREFS_KEY = 'craftmate.uiPrefs.v1';
+function readCachedUiPrefs() {
+  try { return JSON.parse(localStorage.getItem(UI_PREFS_KEY)) || null; } catch { return null; }
+}
+function applyUiPrefs(ui) {
+  if (!ui) return;
+  const animationsEnabled = ui.animationsEnabled !== false;
+  const userReduce = ui.reducedMotion === true;
+  const osReduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  document.documentElement.classList.toggle('bw-anim-off', !animationsEnabled);
+  document.documentElement.classList.toggle('bw-reduce-motion', userReduce || osReduce);
+  try { localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ animationsEnabled, reducedMotion: userReduce })); } catch { }
+}
+applyUiPrefs(readCachedUiPrefs());
+if (window.matchMedia) {
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onMotionPreferenceChange = () => applyUiPrefs(readCachedUiPrefs());
+  if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionPreferenceChange);
+  else if (motionQuery.addListener) motionQuery.addListener(onMotionPreferenceChange);
+}
+
 // 要素が存在しない場合でもスクリプト全体が落ちないようにするヘルパー
 function on(element, event, handler) {
   if (element && typeof element.addEventListener === 'function') {
@@ -47,8 +71,12 @@ fetch('/minecraft-names.json')
   })
   .catch(err => console.warn('Could not load minecraft-names.json:', err));
 let lastRenderedStatus = null;
+if (llmInfo) llmInfo.classList.add('loading');
 function updateLlmLabel(provider, model) {
-  if (llmInfo) llmInfo.textContent = translate('aiBrain', { provider: String(provider || '').toUpperCase(), model: model || '' });
+  if (llmInfo) {
+    llmInfo.classList.remove('loading');
+    llmInfo.textContent = translate('aiBrain', { provider: String(provider || '').toUpperCase(), model: model || '' });
+  }
 }
 
 document.addEventListener('craftmate-language-changed', () => {
@@ -145,6 +173,7 @@ fetch('/api/status')
   .then(res => res.json())
   .then(data => {
     updateConnectionUI(data.connected);
+    if (data.ui) applyUiPrefs(data.ui);
     if (data.config) {
       updateLlmLabel(data.config.provider, data.config.model);
     }
@@ -657,6 +686,8 @@ function renderStatus(status) {
   }
 
   // Task Status
+  const taskBox = document.getElementById('task-box');
+  if (taskBox) taskBox.classList.toggle('executing', !!(status.currentTask || status.isExecuting));
   if (status.currentTask) {
     taskText.textContent = translate('activeTask', { task: status.currentTask });
     btnCancel.style.display = 'block';
@@ -1544,6 +1575,10 @@ async function loadSettings() {
       const el = document.getElementById(id);
       if (el) el.checked = value !== false;
     }
+    const animToggle = document.getElementById('setting-animations');
+    const reduceToggle = document.getElementById('setting-reduced-motion');
+    if (animToggle) animToggle.checked = data.animationsEnabled !== false;
+    if (reduceToggle) reduceToggle.checked = data.reducedMotion === true;
     document.getElementById('api-key-help').textContent = data.apiKeyConfigured
       ? translate('keySaved')
       : translate('noKeySaved');
@@ -1898,6 +1933,8 @@ on(settingsForm, 'submit', async event => {
     botAllowDangerousCommands: document.getElementById('admin-allow-dangerous')?.checked !== false,
     botAllowFileOps: document.getElementById('admin-allow-fileops')?.checked !== false,
     botAllowAutoguard: document.getElementById('admin-allow-autoguard')?.checked !== false,
+    animationsEnabled: document.getElementById('setting-animations')?.checked !== false,
+    reducedMotion: document.getElementById('setting-reduced-motion')?.checked === true,
   };
   console.log('[Settings] Saving payload:', { ...payload, aiApiKey: payload.aiApiKey ? '<set>' : '' });
   try {
@@ -1911,6 +1948,8 @@ on(settingsForm, 'submit', async event => {
     console.log('[Settings] Save response:', response.status, result);
     if (!response.ok) throw new Error(result.error || translate('settingsSaveFailed'));
     apiKeyInput.value = '';
+    // 保存直後にモーション設定を即時反映（.env への永続化はサーバー側で完了済み）
+    applyUiPrefs({ animationsEnabled: payload.animationsEnabled, reducedMotion: payload.reducedMotion });
     // サーバーから再取得してフォームに反映（保存値が正しく読み戻せるか即時検証）
     await loadSettings();
     showSettingsMessage(result.reconnecting ? translate('reconnecting') : translate('settingsSaved'), 'success');

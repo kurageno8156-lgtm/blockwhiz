@@ -34,6 +34,26 @@
   #result { font-size: 13px; margin-top: 8px; min-height: 20px; }
   #result.ok { color: #4ade80; }
   #result.err { color: #f87171; }
+
+  /* モーション（prefers-reduced-motion / 動きを減らす環境では自動停止） */
+  @media (prefers-reduced-motion: no-preference) {
+    .card { animation: cardIn .35s cubic-bezier(.22,1,.36,1) both; }
+    .status { animation: statusIn .3s ease both; transition: border-color .2s ease; }
+    button { transition: opacity .15s, transform .12s ease, background .15s ease; }
+    button:not(:disabled):hover { transform: translateY(-1px); }
+    button:not(:disabled):active { transform: scale(.97); }
+    #result.ok { animation: resultPop .3s cubic-bezier(.22,1,.36,1) both; }
+    #result.err { animation: statusIn .25s ease both; }
+    .spinner {
+      display: inline-block; width: 12px; height: 12px; margin-right: 6px;
+      border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%;
+      vertical-align: -2px; animation: spin .8s linear infinite;
+    }
+    @keyframes cardIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes statusIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes resultPop { 0% { opacity: 0; transform: scale(.85); } 70% { transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  }
 </style>
 </head>
 <body>
@@ -86,27 +106,33 @@ async function refreshStatus() {
 
 btnInstall.addEventListener('click', async () => {
   btnInstall.disabled = true; btnLaunch.disabled = true;
+  btnInstall.innerHTML = '<span class="spinner"></span>登録中…';
   try {
     const r = await api.install();
     if (r.ok) {
-      showResult('登録しました: ' + r.desktopPath, true);
+      showResult('✓ 登録しました: ' + r.desktopPath, true);
+      statusEl.innerHTML = '<span class="ok">✓ 登録完了</span><br>' +
+        '<span style="color:#71717a">' + r.desktopPath + '</span>';
     } else {
       showResult('登録に失敗しました: ' + (r.error || 'unknown'), false);
     }
   } catch (e) {
     showResult('エラー: ' + e, false);
   }
+  btnInstall.textContent = 'アプリケーションメニューに登録';
   await refreshStatus();
   btnInstall.disabled = false; btnLaunch.disabled = false;
 });
 
 btnLaunch.addEventListener('click', async () => {
   btnInstall.disabled = true; btnLaunch.disabled = true;
+  btnLaunch.innerHTML = '<span class="spinner"></span>登録して起動中…';
   try {
     const r = await api.launch();
     if (!r.ok) showResult('登録に失敗しました: ' + (r.error || 'unknown'), false);
   } catch (e) {
     showResult('エラー: ' + e, false);
+    btnLaunch.textContent = '登録して起動';
     btnInstall.disabled = false; btnLaunch.disabled = false;
   }
 });
