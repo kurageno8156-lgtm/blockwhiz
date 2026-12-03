@@ -1,7 +1,7 @@
 {
   "name": "craftmate-desktop",
   "productName": "BlockWhiz",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Minecraft AI autonomous agent — desktop wrapper",
   "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
   "main": "main.js",
