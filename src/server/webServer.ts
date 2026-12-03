@@ -590,6 +590,22 @@ export class WebServer {
     return reject('invalid or missing bearer token');
   }
 
+  /**
+   * 実行中の配布形式からアプリ内更新モードを判定する。
+   * 'nsis' | 'portable' | 'appimage' | 'manual'
+   */
+  private detectUpdateMode(): string {
+    if (process.platform === 'win32') {
+      if (process.env.CRAFTMATE_DESKTOP !== '1') return 'manual';
+      return process.env.PORTABLE_EXECUTABLE_DIR ? 'portable' : 'nsis';
+    }
+    if (process.platform === 'linux') {
+      return process.env.APPIMAGE ? 'appimage' : 'manual';
+    }
+    // macOS は未署名DMGのためアプリ内更新非対応（手動DLへ誘導）
+    return 'manual';
+  }
+
   /** 設定保存の診断ログを %TEMP%\CraftMate_server.log に追記（APIキー等の秘密値はマスク） */
   private debugLog(message: string): void {
     try {
@@ -649,29 +665,40 @@ export class WebServer {
           });
           clearTimeout(timer);
           if (!gh.ok) throw new Error(`GitHub API ${gh.status}`);
-          const data = await gh.json() as { tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string }> };
+          const data = await gh.json() as { tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> };
           this.updateCheckCache = { at: now, data };
         }
         const rel = this.updateCheckCache.data;
         const latest = String(rel.tag_name || '').replace(/^v/, '');
         const updateAvailable = this.compareVersions(latest, current) > 0;
-        // 自OS/arch用アセットを選択（BlockWhiz新命名優先・旧CraftMate命名も互換許容）。
+        // 配布形式を判定する。Electron が spawn 時に CRAFTMATE_DESKTOP=1 を
+        // 設定し、PORTABLE_EXECUTABLE_DIR / APPIMAGE は環境変数として
+        // そのまま引き継がれる。
+        //   win32: PORTABLE_EXECUTABLE_DIR あり→portable / なし→nsis
+        //          CRAFTMATE_DESKTOP 無し（旧ペイロード/素のnode起動）→manual
+        //   linux: APPIMAGE あり→appimage / なし（deb, tar.gz等）→manual
+        //   darwin: 未署名DMGのため常に manual（手動DL誘導）
+        const updateMode = this.detectUpdateMode();
+        // 自OS/arch/配布形式用アセットを選択（BlockWhiz新命名優先・旧CraftMate命名も互換許容）。
         // 他OSのファイルは絶対に選ばない。見つからなければ downloadUrl=null。
-        const asset = findReleaseAsset(rel.assets || [], platform, arch, latest);
-        // Electron デスクトップ版（AppImage/deb）は CRAFTMATE_DESKTOP=1 が
-        // 設定されるため、Linux でもアプリ内アップデートを有効化する。
-        // ポータブル tarball（ブラウザ利用）は従来通り手動ダウンロード。
-        const canAutoUpdate = platform === 'win32' ||
-          (platform === 'linux' && process.env.CRAFTMATE_DESKTOP === '1');
-        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? asset.name : 'none'} canAutoUpdate=${canAutoUpdate}`);
+        const asset = findReleaseAsset(rel.assets || [], platform, arch, latest, updateMode);
+        // アプリ内自動更新が可能なモードのみ true。
+        // win32 は旧ペイロード向け CraftMate_Updater.exe 経路も残るため
+        // CRAFTMATE_DESKTOP 無しでも true（/api/launch-updater が処理）。
+        const canAutoUpdate = updateMode !== 'manual' ||
+          (platform === 'win32' && process.env.CRAFTMATE_DESKTOP !== '1');
+        const assetDigest = asset && asset.digest ? String(asset.digest).replace(/^sha256:/i, '') : null;
+        this.debugLog(`GET /api/version/check -> platform=${platform} arch=${arch} mode=${updateMode} current=${current} latest=${latest || 'none'} updateAvailable=${updateAvailable} asset=${asset ? asset.name : 'none'} canAutoUpdate=${canAutoUpdate}`);
         res.json({
           currentVersion: current,
           latestVersion: latest || null,
           updateAvailable,
           platform,
           arch,
+          updateMode,
           assetName: asset ? asset.name : null,
           downloadUrl: asset ? asset.browser_download_url : null,
+          assetDigest,
           releaseUrl: rel.html_url || null,
           canAutoUpdate,
         });
@@ -679,10 +706,10 @@ export class WebServer {
         this.debugLog(`GET /api/version/check failed: ${(error as Error).message}`);
         res.json({
           currentVersion: current, latestVersion: null, updateAvailable: false,
-          platform, arch, assetName: null, downloadUrl: null,
+          platform, arch, updateMode: this.detectUpdateMode(), assetName: null, downloadUrl: null, assetDigest: null,
           releaseUrl: `https://github.com/${repo}/releases/latest`,
           canAutoUpdate: platform === 'win32' ||
-            (platform === 'linux' && process.env.CRAFTMATE_DESKTOP === '1'),
+            (platform === 'linux' && process.env.APPIMAGE),
           checkError: 'Could not reach GitHub to check for updates.',
         });
       }
