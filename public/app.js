@@ -71,7 +71,6 @@ fetch('/minecraft-names.json')
   })
   .catch(err => console.warn('Could not load minecraft-names.json:', err));
 let lastRenderedStatus = null;
-if (llmInfo) llmInfo.classList.add('loading');
 function updateLlmLabel(provider, model) {
   if (llmInfo) {
     llmInfo.classList.remove('loading');
@@ -115,6 +114,8 @@ const screenShareToggle = document.getElementById('screen-share-toggle');
 const botScreenModal = document.getElementById('bot-screen-modal');
 const botScreenView = document.getElementById('bot-screen-view');
 const closeBotScreen = document.getElementById('close-bot-screen');
+
+if (llmInfo) llmInfo.classList.add('loading');
 
 if (screenShareToggle) {
   on(screenShareToggle, 'change', (e) => {
