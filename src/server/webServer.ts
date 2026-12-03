@@ -2144,6 +2144,14 @@ export class WebServer {
   }
 
   private setupBotEvents(): void {
+    const emitBotEvent = (type: string, message: string) => {
+      try {
+        this.io.emit('botEvent', { type, message, timestamp: new Date().toLocaleTimeString() });
+      } catch (error) {
+        this.debugLog(`botEvent emit failed (${type}): ${(error as Error).message}`);
+      }
+    };
+
     this.agent.on('stepLog', (log: AgentStepLog) => {
       this.io.emit('agentLog', log);
     });
@@ -2167,23 +2175,30 @@ export class WebServer {
     });
 
     // ボットの接続ライフサイクルをサーバーログに記録（再接続不具合の切り分け用）
+    // ダッシュボードのアクティビティログへも botEvent として転送する
     this.botWrapper.on('connected', () => {
       this.debugLog(`Bot connected: ${this.botWrapper.config.mcHost}:${this.botWrapper.config.mcPort} as ${this.botWrapper.config.mcUsername}`);
+      emitBotEvent('connected', `Minecraft connected as ${this.botWrapper.config.mcUsername}`);
     });
     this.botWrapper.on('spawned', () => {
       this.debugLog('Bot spawned in world.');
+      emitBotEvent('spawned', 'Bot spawned in the world.');
     });
     this.botWrapper.on('disconnected', () => {
       this.debugLog('Bot disconnected from Minecraft server.');
+      emitBotEvent('disconnected', 'Bot disconnected from the Minecraft server.');
     });
     this.botWrapper.on('kicked', (reason: unknown) => {
       this.debugLog(`Bot kicked: ${String(reason)}`);
+      emitBotEvent('kicked', `Bot was kicked: ${String(reason)}`);
     });
     this.botWrapper.on('botError', (err: unknown) => {
       this.debugLog(`Bot error: ${(err as Error)?.message || String(err)}`);
+      emitBotEvent('botError', `Bot error: ${(err as Error)?.message || String(err)}`);
     });
     this.botWrapper.on('botDied', () => {
       this.debugLog('Bot died.');
+      emitBotEvent('botDied', 'Bot died.');
     });
   }
 

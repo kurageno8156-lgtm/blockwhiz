@@ -159,12 +159,22 @@
 
         <!-- AI思考・行動ログ (ReAct Timeline) -->
         <h2 data-i18n="aiLogTitle">🧠 AI Activity Log (Thoughts & Actions)</h2>
-        <div class="logs-container" id="logs-container">
-          <div class="log-entry system">
-            <span class="log-time">System</span>
-            <span class="log-text" data-i18n="systemReady">AI bot is ready. Send an instruction below or through Minecraft chat.</span>
-          </div>
+        <div class="log-toolbar">
+          <input id="log-search" class="log-search" type="search" autocomplete="off" data-i18n-placeholder="logSearchPlaceholder" placeholder="Search logs...">
+          <select id="log-filter" class="log-filter" aria-label="Log category">
+            <option value="all" data-i18n="logFilterAll">All</option>
+            <option value="chat" data-i18n="logFilterChat">Chat</option>
+            <option value="think" data-i18n="logFilterThink">Thinking</option>
+            <option value="action" data-i18n="logFilterAction">Actions</option>
+            <option value="system" data-i18n="logFilterSystem">System</option>
+            <option value="error" data-i18n="logFilterError">Errors</option>
+          </select>
+          <label class="log-autoscroll"><input type="checkbox" id="log-autoscroll" checked><span data-i18n="logAutoscroll">Auto-scroll</span></label>
+          <button type="button" id="log-clear" class="log-tool-btn" data-i18n="logClear">Clear</button>
+          <button type="button" id="log-export" class="log-tool-btn" data-i18n="logExport">Export</button>
         </div>
+        <div class="logs-container" id="logs-container"></div>
+        <button type="button" id="log-show-earlier" class="log-show-earlier" hidden data-i18n="logShowEarlier">Show earlier logs</button>
 
       </section>
     </aside>
@@ -322,6 +332,7 @@
 
   <script src="i18n.js"></script>
   <script src="app.js"></script>
+  <script src="logs.js"></script>
 
   <div id="bot-screen-modal" class="bot-screen-modal" role="dialog" aria-modal="true" aria-labelledby="bot-screen-title" hidden>
     <div class="bot-screen-backdrop" data-close-bot-screen></div>
