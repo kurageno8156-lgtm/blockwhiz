@@ -44,7 +44,7 @@ jobs:
     runs-on: windows-latest
     # 現状は手動実行のみ。タグ push 時の正式リリースは従来通りローカルの
     # Auto-Release.ps1 が担当する（CI での二重リリースを防ぐため）。
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux != true
     steps:
       - uses: actions/checkout@v4
 
@@ -140,7 +140,7 @@ jobs:
   # ============================================================
   build-windows-arm64:
     runs-on: windows-11-arm
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux != true
     steps:
       - uses: actions/checkout@v4
 
@@ -201,7 +201,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     # 手動実行（workflow_dispatch）のみ。タグ push 時は Windows リリースを優先。
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux != true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -249,7 +249,7 @@ jobs:
   # ARM64 Linux も同様に実行可能（self-hosted ARM runner が必要な場合あり）
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux != true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -310,7 +310,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     # 手動実行（workflow_dispatch）のみ
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_linux != true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -383,7 +383,7 @@ jobs:
   # ============================================================
   build-auth-server-docker:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_linux != true) || (github.ref == 'refs/heads/main' && github.event_name == 'push')
     steps:
       - uses: actions/checkout@v4
 
@@ -561,7 +561,7 @@ jobs:
           done < /tmp/release-assets.txt
 
   # ============================================================
-  # Linux ランタイム検証（v1.8.0 リリース前チェック・一時的）
+  # Linux ランタイム検証（v1.9.0 リリース前チェック・一時的）
   # verify_linux=true の場合のみ実行。指定 run の Linux 成果物を
   # ダウンロードし、AppImage / deb / tarball を実際に起動して
   # /api/version とローカル認証を確認する。Release には関与しない。
@@ -587,14 +587,14 @@ jobs:
       - name: Verify portable tarball (x64)
         run: |
           set -e
-          mkdir -p /tmp/bw-tarball && tar xzf artifacts/lx64/BlockWhiz-1.8.0-linux-x64.tar.gz -C /tmp/bw-tarball
-          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-x64
-          grep '"version": "1.8.0"' package.json
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/lx64/BlockWhiz-1.9.0-linux-x64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.9.0-linux-x64
+          grep '"version": "1.9.0"' package.json
           ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
           SERVER_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
-          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.9.0"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci01","password":"TestPass123!"}' | jq -e '.success == true'
@@ -611,20 +611,20 @@ jobs:
         run: |
           set -e
           cd artifacts/lx64/electron/dist-installer
-          chmod +x BlockWhiz-1.8.0-linux-x64.AppImage
+          chmod +x BlockWhiz-1.9.0-linux-x64.AppImage
           # CIコンテナでは unprivileged userns が無効で setuid sandbox が使えないため
           # 検証時のみ --no-sandbox を付与（実機デスクトップでは userns sandbox が使われる）
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-x64.AppImage --no-sandbox > /tmp/bw-appimage.log 2>&1 &
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.9.0-linux-x64.AppImage --no-sandbox > /tmp/bw-appimage.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
-          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "x64"'
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.9.0" and .platform == "linux" and .arch == "x64"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
           curl -s -X POST http://127.0.0.1:3000/api/auth/local-login \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci02","password":"TestPass123!"}' | jq -e '.success == true'
-          pkill -f 'BlockWhiz-1.8.0-linux-x64.AppImage' 2>/dev/null || true
+          pkill -f 'BlockWhiz-1.9.0-linux-x64.AppImage' 2>/dev/null || true
           pkill -f 'craftmate-desktop' 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
           sleep 1
@@ -639,7 +639,7 @@ jobs:
         run: |
           set -e
           cd artifacts/lx64/electron/dist-installer
-          sudo apt-get install -y ./BlockWhiz-1.8.0-linux-x64.deb
+          sudo apt-get install -y ./BlockWhiz-1.9.0-linux-x64.deb
           # Electronアプリ本体は /opt/BlockWhiz/craftmate-desktop
           # （resources/payload/craftmate-node は同梱Nodeランタイムで別物）
           BIN=$(find /opt /usr -type f -perm -u+x 2>/dev/null | grep -iE '/(blockwhiz|craftmate-desktop)$' | head -1)
@@ -656,7 +656,7 @@ jobs:
           echo "=== deb app log (tail) ==="; tail -60 /tmp/bw-deb.log || true
           echo "=== CraftMate_server.log (tail) ==="; tail -40 /tmp/CraftMate_server.log 2>/dev/null || true
           [ "$OK" = 1 ] || { echo "SERVER DID NOT START"; exit 1; }
-          cat /tmp/bw-deb-version.json | jq -e '.version == "1.8.0"'
+          cat /tmp/bw-deb-version.json | jq -e '.version == "1.9.0"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci03","password":"TestPass123!"}' | jq -e '.success == true'
@@ -689,14 +689,14 @@ jobs:
       - name: Verify portable tarball (arm64)
         run: |
           set -e
-          mkdir -p /tmp/bw-tarball && tar xzf artifacts/larm64/BlockWhiz-1.8.0-linux-arm64.tar.gz -C /tmp/bw-tarball
-          cd /tmp/bw-tarball/BlockWhiz-1.8.0-linux-arm64
-          grep '"version": "1.8.0"' package.json
+          mkdir -p /tmp/bw-tarball && tar xzf artifacts/larm64/BlockWhiz-1.9.0-linux-arm64.tar.gz -C /tmp/bw-tarball
+          cd /tmp/bw-tarball/BlockWhiz-1.9.0-linux-arm64
+          grep '"version": "1.9.0"' package.json
           ./start.sh > /tmp/bw-tarball/server.log 2>&1 &
           SERVER_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
-          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0"'
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.9.0"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci04","password":"TestPass123!"}' | jq -e '.success == true'
@@ -710,15 +710,15 @@ jobs:
         run: |
           set -e
           cd artifacts/larm64/electron/dist-installer
-          chmod +x BlockWhiz-1.8.0-linux-arm64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.8.0-linux-arm64.AppImage --no-sandbox > /tmp/bw-appimage-arm64.log 2>&1 &
+          chmod +x BlockWhiz-1.9.0-linux-arm64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./BlockWhiz-1.9.0-linux-arm64.AppImage --no-sandbox > /tmp/bw-appimage-arm64.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:3000/api/version && break || sleep 2; done
           echo
-          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.8.0" and .platform == "linux" and .arch == "arm64"'
+          curl -s http://127.0.0.1:3000/api/version | jq -e '.version == "1.9.0" and .platform == "linux" and .arch == "arm64"'
           curl -s -X POST http://127.0.0.1:3000/api/auth/register \
             -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:3000' \
             -d '{"username":"bwci05","password":"TestPass123!"}' | jq -e '.success == true'
-          pkill -f 'BlockWhiz-1.8.0-linux-arm64.AppImage' 2>/dev/null || true
+          pkill -f 'BlockWhiz-1.9.0-linux-arm64.AppImage' 2>/dev/null || true
           pkill -f 'craftmate-desktop' 2>/dev/null || true
           sleep 2; pkill -f craftmate-node 2>/dev/null || true
           sleep 1
