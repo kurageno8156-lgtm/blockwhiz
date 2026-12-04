@@ -105,6 +105,37 @@ export class PerceptionManager {
     }
     nearbyEntities.sort((a, b) => a.distance - b.distance);
 
+    // 視点情報: entity.yaw/pitch（ラジアン）から視線方向を算出し、
+    // 最も視線方向に近いエンティティを「注視対象」として返す
+    let view: BotStatus['view'];
+    const entity = this.bot.entity;
+    if (entity && typeof entity.yaw === 'number' && typeof entity.pitch === 'number') {
+      const yaw = entity.yaw;
+      const pitch = entity.pitch;
+      // mineflayer: yaw=0 で +Z(south)、pitch 正で下向き
+      const dir = {
+        x: -Math.sin(yaw) * Math.cos(pitch),
+        y: -Math.sin(pitch),
+        z: Math.cos(yaw) * Math.cos(pitch),
+      };
+      let gazeTarget: { name: string; distance: number } | null = null;
+      let bestDot = Math.cos((20 * Math.PI) / 180); // 20度以内のみ対象
+      for (const e of nearbyEntities) {
+        if (e.distance < 0.5 || e.distance > 40) continue;
+        const dx = e.position.x - pos.x;
+        const dy = (e.position.y + 1) - (pos.y + 1.62); // 目線高 vs 胴体中心
+        const dz = e.position.z - pos.z;
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 0.001) continue;
+        const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / len;
+        if (dot > bestDot) {
+          bestDot = dot;
+          gazeTarget = { name: e.displayName || e.name, distance: e.distance };
+        }
+      }
+      view = { yaw, pitch, gazeTarget };
+    }
+
     // 周囲の主要ブロック集計（半径8mに縮小してメモリ節約）
     const nearbyBlocksSummary = this.scanNearbyBlocksSummary(8);
 
@@ -137,6 +168,7 @@ export class PerceptionManager {
       nearbyBlocksSummary,
       currentTask,
       isExecuting,
+      view,
     };
   }
 

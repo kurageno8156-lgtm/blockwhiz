@@ -550,6 +550,24 @@ body {
 
 .log-show-earlier:hover { color: var(--text-main); background: var(--bg-hover, #2e2e36); }
 
+/* Bot視点レーダー */
+.botview-panel .botview-toggle-wrap { margin-left: auto; display: inline-flex; align-items: center; }
+.botview-panel .botview-toggle-wrap input { accent-color: var(--accent, #58a6ff); cursor: pointer; }
+.botview-body { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 4px 4px; }
+#botview-canvas {
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  display: block;
+}
+.botview-gaze { font-size: 12px; color: var(--text-muted); text-align: center; min-height: 16px; }
+.botview-gaze.botview-gaze-none { opacity: .6; }
+.botview-offline { font-size: 12px; color: #ff7b72; text-align: center; }
+.botview-panel.botview-disabled #botview-canvas,
+.botview-panel.botview-disabled .botview-gaze { opacity: .35; }
+.botview-panel.botview-disabled .botview-offline { display: none; }
+
 .log-entry {
   padding: 10px 14px;
   border-radius: 8px;

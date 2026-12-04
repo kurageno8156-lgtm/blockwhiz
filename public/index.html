@@ -146,6 +146,22 @@
         </div>
       </details>
 
+      <!-- Bot視点レーダー（向き・注視対象・周囲エンティティ） -->
+      <details class="panel botview-panel" id="botview-panel">
+        <summary class="status-panel-summary">
+          <span data-i18n="botViewTitle">👁 Bot View</span>
+          <label class="botview-toggle-wrap">
+            <input type="checkbox" id="botview-toggle" checked>
+          </label>
+          <span class="status-toggle-hint">▾</span>
+        </summary>
+        <div class="botview-body">
+          <canvas id="botview-canvas" width="168" height="168"></canvas>
+          <div class="botview-gaze" id="botview-gaze"></div>
+          <div class="botview-offline" id="botview-offline" hidden data-i18n="botViewOffline">Bot is not connected</div>
+        </div>
+      </details>
+
       <!-- AI思考・行動ログ (ReAct Timeline) -->
       <section class="panel action-panel">
         <!-- 現在のタスク表示 -->
@@ -333,6 +349,7 @@
   <script src="i18n.js"></script>
   <script src="app.js"></script>
   <script src="logs.js"></script>
+  <script src="botview.js"></script>
 
   <div id="bot-screen-modal" class="bot-screen-modal" role="dialog" aria-modal="true" aria-labelledby="bot-screen-title" hidden>
     <div class="bot-screen-backdrop" data-close-bot-screen></div>

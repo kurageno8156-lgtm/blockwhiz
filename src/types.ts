@@ -28,6 +28,11 @@ export interface BotStatus {
   nearbyBlocksSummary: Record<string, number>;
   currentTask: string | null;
   isExecuting: boolean;
+  view?: {
+    yaw: number;
+    pitch: number;
+    gazeTarget: { name: string; distance: number } | null;
+  };
 }
 
 export interface AgentStepLog {
