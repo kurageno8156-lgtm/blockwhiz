@@ -31,9 +31,16 @@ release_asset_url() {
   gh api "repos/$REPO/releases/tags/v1.8.0" \
     -q ".assets[] | select(.name == \"$1\") | .browser_download_url"
 }
-ASSET_URL="$(release_asset_url "BlockWhiz-${UPDATE_VERSION}-win-x64-portable.exe")"
+ASSET_NAME="BlockWhiz-${UPDATE_VERSION}-win-x64-portable.exe"
+ASSET_URL="$(release_asset_url "$ASSET_NAME")"
 [ -n "$ASSET_URL" ] || fail "could not resolve v1.8.0 portable asset URL"
+# Windows 資産には .sha256 sidecar が無いため、GitHub API の asset digest を
+# expectedSha256 として明示指定する（/api/version/check が行うのと同じ経路）。
+ASSET_SHA="$(gh api "repos/$REPO/releases/tags/v1.8.0" \
+  -q ".assets[] | select(.name == \"$ASSET_NAME\") | .digest" | sed 's/^sha256://' | tr 'A-F' 'a-f')"
+[[ "$ASSET_SHA" =~ ^[0-9a-f]{64}$ ]] || fail "could not resolve asset digest: $ASSET_SHA"
 echo "update asset: $ASSET_URL"
+echo "asset sha256: $ASSET_SHA"
 
 note "launch portable app"
 "$PORTABLE" --remote-debugging-port=9222 > /tmp/bw-win-app.log 2>&1 &
@@ -53,7 +60,7 @@ curl -sf "$API/api/version" >/dev/null || fail "app died after rejected update"
 echo "UPDATE WRONG-SHA ABORT: PASS"
 
 note "update test: real portable update E2E"
-R="$(timeout 300 node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\"}")"
+R="$(timeout 300 node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\",\"expectedSha256\":\"$ASSET_SHA\"}")"
 echo "apply result: $R"
 echo "$R" | grep -q '"ok":true' || fail "update apply did not succeed: $R"
 
