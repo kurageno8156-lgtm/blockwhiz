@@ -1,0 +1,79 @@
+name: Linux AppImage E2E (v1.9.0+update-fix artifacts)
+
+# 検証専用ブランチ verify/v190-update-fix 上で push 時に実行される。
+# build.yml run 47354416557（fix/update-stale-server, v1.9.0）の実成果物を
+# ダウンロードして Ubuntu ランナー上で実機検証する。
+# リリース・タグ・main には一切関与しない。
+
+on:
+  push:
+    branches:
+      - verify/v190-update-fix
+
+jobs:
+  appimage-e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      E2E_ARCH: ${{ matrix.arch }}
+      ARTIFACT_DIR: artifacts
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Download v1.9.0 Linux ${{ matrix.arch }} artifacts (run 47354416557)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download 47354416557 -n "craftmate-linux-${{ matrix.arch }}" -D artifacts -R "${{ github.repository }}"
+          find artifacts -type f | sort
+
+      - name: Install Electron runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 xdg-utils \
+            libatspi2.0-0 libuuid1 libsecret-1-0 libasound2t64 \
+            libfuse2t64 xvfb xauth curl jq python3
+
+      - name: Run AppImage E2E
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/linux-e2e.sh
+
+      - name: Upload E2E logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-e2e-logs-${{ matrix.arch }}
+          path: |
+            /tmp/bw-appimage.log
+            /tmp/CraftMate_server.log
+            /tmp/bw-xvfb.log
+            /tmp/bw-dummy.log
+            /tmp/bw-assetsrv.log
+          if-no-files-found: ignore
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          echo "=== /tmp/bw-appimage.log ==="; tail -200 /tmp/bw-appimage.log || true
+          echo "=== /tmp/CraftMate_server.log ==="; tail -100 /tmp/CraftMate_server.log || true
+          echo "=== data dir ==="; ls -la /tmp/bw-e2e-home/AppData/Local/CraftMate 2>/dev/null || true
+          echo "=== .env keys ==="; sed 's/=.*/=<redacted>/' /tmp/bw-e2e-home/AppData/Local/CraftMate/.env 2>/dev/null || true
+          echo "=== update scripts ==="; ls -la /tmp/craftmate-update-* 2>/dev/null || true
