@@ -43,7 +43,9 @@ echo "asset sha256: $ASSET_SHA"
 
 # ============ 1. サイレントインストール ============
 note "silent install $VERSION"
-"$SETUP" /S || fail "setup /S failed"
+# Git Bash は "/S" を Windows パスへ変換してしまうため変換を無効化する
+# （変換されると GUI が起動して CI で永久にブロックされる）。
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' timeout 300 "$SETUP" /S || fail "setup /S failed"
 INSTALL_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs/BlockWhiz"
 EXE="$INSTALL_DIR/BlockWhiz.exe"
 for i in $(seq 1 60); do
