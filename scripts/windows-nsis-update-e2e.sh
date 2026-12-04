@@ -23,7 +23,7 @@ wait_http() {
   return 1
 }
 
-SETUP="$(find artifacts -name "BlockWhiz-${VERSION}-win-x64.exe" ! -name "*portable*" | head -1)"
+SETUP="$(find artifacts -name "BlockWhiz-Setup-${VERSION}-win-x64.exe" ! -name "*portable*" | head -1)"
 [ -n "$SETUP" ] && [ -f "$SETUP" ] || fail "NSIS setup exe not found in artifacts"
 echo "setup: $SETUP"
 
