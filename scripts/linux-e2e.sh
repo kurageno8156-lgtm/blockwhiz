@@ -28,12 +28,11 @@ API="http://127.0.0.1:3000"
 CDP_PORT=9222
 
 release_asset_url() {
-  # ローカルHTTPサーバーで実成果物を配信（リリースURLの代替）
-  if [ -z "${LOCAL_ASSET_PORT:-}" ]; then
-    (cd "${ARTIFACT_DIR:-$PWD/artifacts}" && python3 -m http.server 8899 --bind 127.0.0.1 > /tmp/bw-assetsrv.log 2>&1 &)
-    sleep 1; LOCAL_ASSET_PORT=8899
-  fi
-  echo "http://127.0.0.1:${LOCAL_ASSET_PORT}/$1"
+  # applyAppImageUpdate() は github.com の https URL のみ許可するため、
+  # 公開済み v1.8.0 リリースの公式アセットを更新対象として使用する
+  # （v1.9.0 は未公開。ローカルHTTPサーバーの http:// URL は拒否される）。
+  gh api "repos/$REPO/releases/tags/v1.8.0" \
+    -q ".assets[] | select(.name == \"$1\") | .browser_download_url"
 }
 
 fail() { echo "E2E FAIL: $1"; exit 1; }
@@ -143,15 +142,17 @@ grep -qF 'MC_USERNAME="linuxci"' "$ENV_FILE" || fail ".env lost after restart"
 echo "ENV PERSIST (restart): PASS"
 
 # ============ 3. アップデート (PR #22) ============
-# 実 GitHub Release v1.8.0 の資産を使用（自リポジトリの公式リリースURL）
-ASSET_NAME="BlockWhiz-${VERSION}-linux-${ARCH}.AppImage"
+# 公開済み GitHub Release v1.8.0 の AppImage を更新対象にする
+# （v1.9.0 は未公開のため。置換・再起動の機構検証が目的）。
+UPDATE_VERSION="1.8.0"
+ASSET_NAME="BlockWhiz-${UPDATE_VERSION}-linux-${ARCH}.AppImage"
 ASSET_URL="$(release_asset_url "$ASSET_NAME")"
 [ -n "$ASSET_URL" ] || fail "could not resolve release asset URL"
 echo "update asset: $ASSET_URL"
 
 # 3a. SHA256 不一致 → 中止・アプリ生存
 note "update test: wrong sha256 -> must abort"
-R="$(node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\",\"expectedSha256\":\"$(printf '0%.0s' {1..64})\"}")"
+R="$(timeout 300 node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\",\"expectedSha256\":\"$(printf '0%.0s' {1..64})\"}")"
 echo "apply result: $R"
 echo "$R" | grep -q '"ok":false' || fail "wrong-sha update was not rejected: $R"
 curl -sf "$API/api/version" >/dev/null || fail "app died after rejected update"
@@ -159,11 +160,10 @@ curl -sf "$API/api/version" >/dev/null || fail "app died after rejected update"
 echo "UPDATE WRONG-SHA ABORT: PASS"
 
 # 3b. チェックサム非対応アセット（win portable exe は .sha256 sidecar 無し）→ manual 中止
-mkdir -p /tmp/bw-nosum && cp "$APPIMAGE_PATH" /tmp/bw-nosum/nosum.bin && (cd /tmp/bw-nosum && python3 -m http.server 8898 --bind 127.0.0.1 > /tmp/bw-nosum.log 2>&1 &) && sleep 1
-NO_SUM_URL="http://127.0.0.1:8898/nosum.bin"
+NO_SUM_URL="$(release_asset_url 'BlockWhiz-1.8.0-win-x64-portable.exe')"
 [ -n "$NO_SUM_URL" ] || fail "could not resolve portable asset URL"
 note "update test: asset without checksum -> must abort (manual)"
-R="$(node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$NO_SUM_URL\"}")"
+R="$(timeout 300 node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$NO_SUM_URL\"}")"
 echo "apply result: $R"
 echo "$R" | grep -q '"ok":false' || fail "no-checksum update was not rejected: $R"
 curl -sf "$API/api/version" >/dev/null || fail "app died after no-checksum abort"
@@ -172,14 +172,14 @@ echo "UPDATE NO-CHECKSUM ABORT: PASS"
 
 # 3c. 正常系: sidecar SHA256 検証 → .new → スクリプト置換 → 再起動
 note "update test: real AppImage update E2E"
-R="$(node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\"}")"
+R="$(timeout 300 node scripts/linux-update-cdp.mjs "{\"downloadUrl\":\"$ASSET_URL\"}")"
 echo "apply result: $R"
 echo "$R" | grep -q '"ok":true' || fail "update apply did not succeed: $R"
 
 # アプリ終了→ヘルパーが .new を本体に mv → nohup 再起動、まで待つ。
 # 判定は「.new が消えた」＋「AppImage の sha256 がリリース資産と一致」の2点。
-SIDECAR="${ARTIFACT_DIR:-$PWD/artifacts}/electron/dist-installer/${ASSET_NAME}.sha256"
-REL_SHA="$(grep -oE '[0-9a-fA-F]{64}' "$SIDECAR" | head -1 | tr 'A-F' 'a-f')"
+SIDECAR_URL="$(release_asset_url "${ASSET_NAME}.sha256")"
+REL_SHA="$(curl -sL "$SIDECAR_URL" | grep -oE '[0-9a-fA-F]{64}' | head -1 | tr 'A-F' 'a-f')"
 [ -n "$REL_SHA" ] || fail "could not fetch release sha256 sidecar"
 
 REPLACED=0
@@ -197,7 +197,7 @@ echo "AppImage replaced and sha256 verified: $LOCAL_SHA"
 wait_http "$API/api/version" || { tail -120 /tmp/bw-appimage.log; fail "app did not come back after update"; }
 V="$(curl -s "$API/api/version")"
 echo "post-update /api/version: $V"
-echo "$V" | jq -e --arg v "$VERSION" '.version == $v and .platform == "linux"' || fail "post-update version mismatch"
+echo "$V" | jq -e --arg v "$UPDATE_VERSION" '.version == $v and .platform == "linux"' || fail "post-update version mismatch"
 echo "UPDATE E2E (replace+relaunch): PASS"
 
 # ============ 4. ユーザーデータ保護 ============
@@ -237,7 +237,7 @@ pkill -f 'http.server 3000' 2>/dev/null || true
 kill_app
 launch_app
 wait_http "$API/api/version" || fail "app did not recover after port freed"
-curl -s "$API/api/version" | jq -e --arg v "$VERSION" '.version == $v' || fail "version mismatch after recovery"
+curl -s "$API/api/version" | jq -e --arg v "$UPDATE_VERSION" '.version == $v' || fail "version mismatch after recovery"
 echo "PORT-BUSY RECOVERY: PASS"
 
 echo "=========================================="
