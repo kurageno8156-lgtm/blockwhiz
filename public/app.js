@@ -591,6 +591,7 @@ socket.on('agentLog', (log) => {
 socket.on('chatMessage', (chat) => {
   appendLog({
     status: 'system',
+    logKind: 'chat',
     timestamp: chat.timestamp,
     thought: `💬 <${chat.sender}> ${chat.text}`,
   });
@@ -855,9 +856,13 @@ function buildLogEntry(log) {
 }
 
 function appendLog(log) {
-  if (!logsContainer) return;
-  logsContainer.appendChild(buildLogEntry(log));
-  logsContainer.scrollTop = logsContainer.scrollHeight;
+  // logs.js のアクティビティログビューアへ委譲（未ロード時は従来の直接描画）
+  if (window.activityLogPush) {
+    window.activityLogPush(log);
+  } else if (logsContainer) {
+    logsContainer.appendChild(buildLogEntry(log));
+    logsContainer.scrollTop = logsContainer.scrollHeight;
+  }
   // ルームごとのログとして保存（activeRoomId は後述のチャットルーム初期化で定義）
   if (typeof activeRoomId !== 'undefined' && activeRoomId && typeof logsForRoom === 'function') {
     const arr = logsForRoom(activeRoomId);
