@@ -991,6 +991,10 @@ export class WebServer {
         status,
         screenSharing: this.isScreenSharing,
         lastScreenFrameAt: this.lastScreenFrameAt,
+        ui: {
+          animationsEnabled: process.env.UI_ANIMATIONS !== 'false',
+          reducedMotion: process.env.UI_REDUCED_MOTION === 'true',
+        },
         config: {
           username: this.botWrapper.config.mcUsername,
           host: this.botWrapper.config.mcHost,
@@ -1021,12 +1025,15 @@ export class WebServer {
         botAllowDangerousCommands: config.botAllowDangerousCommands,
         botAllowFileOps: config.botAllowFileOps,
         botAllowAutoguard: config.botAllowAutoguard,
+        animationsEnabled: process.env.UI_ANIMATIONS !== 'false',
+        reducedMotion: process.env.UI_REDUCED_MOTION === 'true',
       });
     });
 
     this.app.post('/api/settings', async (req, res) => {
       const { mcPort, mcVersion, username, webPort, provider, model, aiApiKey,
-        botAllowCommands, botAllowDangerousCommands, botAllowFileOps, botAllowAutoguard } = req.body || {};
+        botAllowCommands, botAllowDangerousCommands, botAllowFileOps, botAllowAutoguard,
+        animationsEnabled, reducedMotion } = req.body || {};
       const parsedMcPort = Number(mcPort);
       const parsedWebPort = Number(webPort);
       const providers = Object.keys(MODEL_ENV_KEYS) as AIProvider[];
@@ -1096,6 +1103,8 @@ export class WebServer {
         ['BOT_ALLOW_DANGEROUS_COMMANDS', toBoolEnv(botAllowDangerousCommands)],
         ['BOT_ALLOW_FILE_OPS', toBoolEnv(botAllowFileOps)],
         ['BOT_ALLOW_AUTOGUARD', toBoolEnv(botAllowAutoguard)],
+        ['UI_ANIMATIONS', toBoolEnv(animationsEnabled)],
+        ['UI_REDUCED_MOTION', toBoolEnv(reducedMotion)],
       ];
       for (const [envKey, envValue] of adminUpdates) {
         if (envValue !== null) updates[envKey] = envValue;

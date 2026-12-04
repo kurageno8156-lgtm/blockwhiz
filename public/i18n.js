@@ -30,6 +30,7 @@
       chatRooms: 'Chat rooms', newChatRoom: 'New chat', chatEmptyHint: 'No messages yet. Send an instruction to start chatting with the bot.', chatYou: 'You', chatMinecraft: 'Minecraft', deleteChatRoom: 'Delete chat', chatRoomsLoadFailed: 'Could not load chat rooms. Check that the server is running.',
       attachFile: 'Attach file / image', attachRemove: 'Remove', attachTooMany: 'You can attach up to 4 files.', attachTooLarge: 'File is too large',
       voiceMessage: 'Voice message', voiceCancel: 'Cancel', voiceStop: 'Stop', voiceUnsupported: 'This browser does not support audio recording.', voicePermissionDenied: 'Microphone access was denied. Please allow microphone access in your browser settings.', voiceStartFailed: 'Could not start recording.',
+      animSectionTitle: 'Animation', animHelp: 'Controls motion effects across the dashboard.', animToggleLabel: 'Enable animations', reduceMotionToggleLabel: 'Reduce motion', reduceMotionHelp: 'Also applied automatically when the OS "reduce motion" setting is on.',
     },
     ja: {
       pageTitle: 'BlockWhiz ダッシュボード', connecting: '接続中...', settingsButton: '⚙️ 設定',
@@ -61,6 +62,7 @@
       chatRooms: 'チャットルーム', newChatRoom: '新しいチャット', chatEmptyHint: 'まだメッセージがありません。指示を送るとボットとの会話がここに表示されます。', chatYou: 'あなた', chatMinecraft: 'Minecraft', deleteChatRoom: 'チャットを削除', chatRoomsLoadFailed: 'チャットルームを読み込めませんでした。サーバーが起動しているか確認してください。',
       attachFile: 'ファイル・画像を添付', attachRemove: '削除', attachTooMany: '添付は最大4ファイルまでです。', attachTooLarge: 'ファイルが大きすぎます',
       voiceMessage: '音声メッセージ', voiceCancel: 'キャンセル', voiceStop: '停止', voiceUnsupported: 'このブラウザは音声録音に対応していません。', voicePermissionDenied: 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。', voiceStartFailed: '録音を開始できませんでした。',
+      animSectionTitle: 'アニメーション', animHelp: 'ダッシュボード全体のモーション効果を制御します。', animToggleLabel: 'アニメーションを有効にする', reduceMotionToggleLabel: '動きを減らす', reduceMotionHelp: 'OSの「視差効果を減らす」設定が有効な場合も自動的に適用されます。',
     },
     ko: {
       pageTitle: 'BlockWhiz 대시보드', connecting: '연결 중...', settingsButton: '⚙️ 설정',
@@ -80,6 +82,7 @@
       statusIdle: '대기', statusThinking: '생각 중', statusActing: '행동 중', statusSuccess: '성공', statusError: '오류', statusCompleted: '완료', statusCancelled: '취소됨', statusSystem: '시스템', statusUnknown: '알 수 없음',
       overworld: '오버월드', nether: '네더', theEnd: '엔드', daytime: '낮', nighttime: '밤', bareHands: '맨손',
       screenShareDesc: '봇 시점 화면 공유 (사람용)', screenShareTitle: '화면 공유 (사람용)', screenShareHelp: '켜면 봇의 화면이 브라우저에 표시됩니다.', screenShareToggleLabel: '화면 공유 활성화', adminTitle: '관리자 설정', adminHelp: '봇에 부여할 권한을 관리합니다. 변경 사항은 .env에 저장됩니다.', adminAllowCommands: '봇에 Minecraft 명령어 실행 권한 부여', adminAllowDangerous: '위험한 명령어(/kill, /ban 등) 실행 허용', adminAllowFileOps: '봇 파일 작업 권한 부여 (향후 확장용)', adminAllowAutoguard: '봇 자동 방어 허용', mcVersionTooNew: 'Minecraft 버전은 26.1 이하여야 합니다.', botScreenTitle: '봇 시점', closeBotScreen: '봇 화면 닫기',
+      animSectionTitle: '애니메이션', animHelp: '대시보드 전체의 모션 효과를 제어합니다.', animToggleLabel: '애니메이션 사용', reduceMotionToggleLabel: '동작 줄이기', reduceMotionHelp: 'OS의 "동작 줄이기" 설정이 켜져 있으면 자동으로 적용됩니다.',
     },
     es: {
       pageTitle: 'Panel de BlockWhiz', connecting: 'Conectando...', settingsButton: '⚙️ Ajustes',
@@ -99,6 +102,7 @@
       statusIdle: 'INACTIVO', statusThinking: 'PENSANDO', statusActing: 'ACTUANDO', statusSuccess: 'ÉXITO', statusError: 'ERROR', statusCompleted: 'COMPLETADO', statusCancelled: 'CANCELADO', statusSystem: 'SISTEMA', statusUnknown: 'DESCONOCIDO',
       overworld: 'Overworld', nether: 'Nether', theEnd: 'El End', daytime: 'Día', nighttime: 'Noche', bareHands: 'Manos vacías',
       screenShareDesc: 'Compartir vista del bot (para humanos)', screenShareTitle: 'Compartir pantalla (para humanos)', screenShareHelp: 'Al activarlo, la vista del bot se muestra en el navegador.', screenShareToggleLabel: 'Activar compartir pantalla', adminTitle: 'Ajustes de administrador', adminHelp: 'Administra los permisos otorgados al bot. Los cambios se guardan en .env.', adminAllowCommands: 'Permitir al bot ejecutar comandos de Minecraft', adminAllowDangerous: 'Permitir comandos peligrosos (/kill, /ban, etc.)', adminAllowFileOps: 'Permitir operaciones de archivos del bot (uso futuro)', adminAllowAutoguard: 'Permitir defensa automática del bot', mcVersionTooNew: 'La versión de Minecraft debe ser 26.1 o inferior.', botScreenTitle: 'Vista del bot', closeBotScreen: 'Cerrar vista del bot',
+      animSectionTitle: 'Animación', animHelp: 'Controla los efectos de movimiento en el panel.', animToggleLabel: 'Activar animaciones', reduceMotionToggleLabel: 'Reducir movimiento', reduceMotionHelp: 'También se aplica automáticamente cuando el SO tiene «reducir movimiento» activado.',
     },
     id: {
       pageTitle: 'Dasbor BlockWhiz', connecting: 'Menghubungkan...', settingsButton: '⚙️ Pengaturan',
@@ -118,6 +122,7 @@
       statusIdle: 'IDLE', statusThinking: 'BERPIKIR', statusActing: 'BERTINDAK', statusSuccess: 'BERHASIL', statusError: 'ERROR', statusCompleted: 'SELESAI', statusCancelled: 'DIBATALKAN', statusSystem: 'SISTEM', statusUnknown: 'TIDAK DIKETAHUI',
       overworld: 'Overworld', nether: 'Nether', theEnd: 'The End', daytime: 'Siang', nighttime: 'Malam', bareHands: 'Tangan kosong',
       screenShareDesc: 'Bagikan tampilan bot (untuk manusia)', screenShareTitle: 'Berbagi layar (untuk manusia)', screenShareHelp: 'Jika aktif, tampilan bot ditampilkan di browser.', screenShareToggleLabel: 'Aktifkan berbagi layar', adminTitle: 'Pengaturan admin', adminHelp: 'Kelola izin yang diberikan kepada bot. Perubahan disimpan ke .env.', adminAllowCommands: 'Izinkan bot menjalankan perintah Minecraft', adminAllowDangerous: 'Izinkan perintah berbahaya (/kill, /ban, dll.)', adminAllowFileOps: 'Izinkan operasi file bot (untuk masa depan)', adminAllowAutoguard: 'Izinkan pertahanan otomatis bot', mcVersionTooNew: 'Versi Minecraft harus 26.1 atau lebih rendah.', botScreenTitle: 'Tampilan bot', closeBotScreen: 'Tutup tampilan bot',
+      animSectionTitle: 'Animasi', animHelp: 'Mengontrol efek gerak di dasbor.', animToggleLabel: 'Aktifkan animasi', reduceMotionToggleLabel: 'Kurangi gerakan', reduceMotionHelp: 'Juga diterapkan otomatis saat pengaturan OS "kurangi gerakan" aktif.',
     },
     zh: {
       pageTitle: 'BlockWhiz 仪表板', connecting: '连接中...', settingsButton: '⚙️ 设置',
@@ -137,6 +142,7 @@
       statusIdle: '空闲', statusThinking: '思考中', statusActing: '行动中', statusSuccess: '成功', statusError: '错误', statusCompleted: '已完成', statusCancelled: '已取消', statusSystem: '系统', statusUnknown: '未知',
       overworld: '主世界', nether: '下界', theEnd: '末地', daytime: '白天', nighttime: '夜晚', bareHands: '空手',
       screenShareDesc: '共享机器人视角（供人类观看）', screenShareTitle: '屏幕共享（人类用）', screenShareHelp: '开启后，机器人的视角将显示在浏览器中。', screenShareToggleLabel: '启用屏幕共享', adminTitle: '管理员设置', adminHelp: '管理授予机器人的权限。更改将保存到 .env。', adminAllowCommands: '允许机器人执行 Minecraft 命令', adminAllowDangerous: '允许危险命令（/kill、/ban 等）', adminAllowFileOps: '允许机器人文件操作（未来扩展）', adminAllowAutoguard: '允许机器人自动防御', mcVersionTooNew: 'Minecraft 版本必须为 26.1 或更低。', botScreenTitle: '机器人视角', closeBotScreen: '关闭机器人画面',
+      animSectionTitle: '动画', animHelp: '控制仪表板中的动态效果。', animToggleLabel: '启用动画', reduceMotionToggleLabel: '减少动态效果', reduceMotionHelp: '当操作系统开启「减弱动态效果」时也会自动应用。',
     },
     hi: {
       pageTitle: 'BlockWhiz डैशबोर्ड', connecting: 'कनेक्ट हो रहा है...', settingsButton: '⚙️ सेटिंग्स',
@@ -156,6 +162,7 @@
       statusIdle: 'निष्क्रिय', statusThinking: 'सोच रहा है', statusActing: 'कार्रवाई कर रहा है', statusSuccess: 'सफल', statusError: 'त्रुटि', statusCompleted: 'पूर्ण', statusCancelled: 'रद्द', statusSystem: 'सिस्टम', statusUnknown: 'अज्ञात',
       overworld: 'ओवरवर्ल्ड', nether: 'नेदर', theEnd: 'द एंड', daytime: 'दिन', nighttime: 'रात', bareHands: 'खाली हाथ',
       screenShareDesc: 'बॉट का दृश्य साझा करें (मनुष्यों के लिए)', screenShareTitle: 'स्क्रीन शेयर (मनुष्यों के लिए)', screenShareHelp: 'चालू करने पर बॉट का दृश्य ब्राउज़र में दिखेगा।', screenShareToggleLabel: 'स्क्रीन शेयर सक्षम करें', adminTitle: 'व्यवस्थापक सेटिंग्स', adminHelp: 'बॉट को दिए गए अनुमतियों का प्रबंधन करें। परिवर्तन .env में सहेजे जाते हैं।', adminAllowCommands: 'बॉट को Minecraft कमांड चलाने की अनुमति दें', adminAllowDangerous: 'खतरनाक कमांड (/kill, /ban आदि) की अनुमति दें', adminAllowFileOps: 'बॉट फ़ाइल संचालन की अनुमति दें (भविष्य के लिए)', adminAllowAutoguard: 'बॉट ऑटो-डिफेंस की अनुमति दें', mcVersionTooNew: 'Minecraft संस्करण 26.1 या उससे कम होना चाहिए।', botScreenTitle: 'बॉट दृश्य', closeBotScreen: 'बॉट दृश्य बंद करें',
+      animSectionTitle: 'एनिमेशन', animHelp: 'डैशबोर्ड में मोशन इफेक्ट नियंत्रित करता है।', animToggleLabel: 'एनिमेशन सक्षम करें', reduceMotionToggleLabel: 'मोशन घटाएं', reduceMotionHelp: 'OS की "मोशन घटाएं" सेटिंग चालू होने पर भी स्वतः लागू होता है।',
     },
   };
 

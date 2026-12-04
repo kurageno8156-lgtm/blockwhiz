@@ -1054,3 +1054,173 @@ details.status-panel[open] .status-toggle-hint { transform: rotate(180deg); }
 .btn-rec-cancel { background: rgba(255,255,255,0.12); color: #e5e7eb; }
 .btn-rec-stop { background: #ef4444; color: #fff; }
 .chat-messages.drag-over { outline: 2px dashed #10b981; outline-offset: -2px; }
+
+/* ============================================================
+   モーション / アニメーション層
+   - すべて transform / opacity のみを対象にし GPU/CPU 負荷を抑える
+   - html.bw-anim-off      : 設定でアニメーション OFF（全モーション停止）
+   - html.bw-reduce-motion : 「動きを減らす」または OS prefers-reduced-motion
+   ============================================================ */
+:root { --ease-out-back: cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* OS の「視差効果を減らす」への保険（JS 適用前・フォールバック） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ユーザー設定によるモーション停止（最優先） */
+html.bw-reduce-motion *,
+html.bw-reduce-motion *::before,
+html.bw-reduce-motion *::after,
+html.bw-anim-off *,
+html.bw-anim-off *::before,
+html.bw-anim-off *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* ---- 起動時: 画面全体のフェードイン + ロゴモーション ---- */
+.app-container { animation: appBootIn .38s var(--ease-out-back) both; }
+@keyframes appBootIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.logo .mc-icon {
+  display: inline-block;
+  animation: logoFloat 3.4s ease-in-out infinite;
+}
+@keyframes logoFloat {
+  0%, 100% { transform: translateY(0) rotate(-5deg); }
+  50% { transform: translateY(-3px) rotate(5deg); }
+}
+.app-version { animation: fadeIn .5s ease .15s both; }
+
+/* ---- モーダル / ダイアログの開閉 ---- */
+.settings-modal .settings-dialog,
+.inventory-modal-panel,
+.bot-screen-section {
+  animation: modalPop .2s var(--ease-out-back) both;
+}
+@keyframes modalPop {
+  from { opacity: 0; transform: translateY(12px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.settings-backdrop,
+.inventory-modal-backdrop,
+.bot-screen-backdrop {
+  animation: backdropFade .2s ease both;
+}
+@keyframes backdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---- 設定タブ切替 ---- */
+.settings-tab-panel { animation: panelFade .16s ease both; }
+@keyframes panelFade {
+  from { opacity: 0; transform: translateX(5px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ---- カード・リスト項目のホバー ---- */
+.stat-card,
+.connection-card,
+.entity-item,
+.inv-item,
+.armor-slot {
+  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.stat-card:hover,
+.connection-card:hover,
+.entity-item:hover,
+.inv-item:hover,
+.armor-slot:hover {
+  transform: translateY(-1px);
+}
+
+/* ---- ボタンの押下フィードバック ---- */
+.btn-primary, .btn-secondary, .btn-send, .quick-btn, .icon-button,
+.btn-new-room, .btn-attach, .btn-mic, .inventory-view-all,
+.screen-share-toggle-row, .settings-nav-item {
+  transition: transform .12s ease, background-color .15s ease,
+    border-color .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.btn-primary:active, .btn-secondary:active, .btn-send:active,
+.quick-btn:active, .icon-button:active, .btn-new-room:active,
+.btn-attach:active, .btn-mic:active, .inventory-view-all:active {
+  transform: scale(.965);
+}
+.screen-share-toggle-row:active { transform: scale(.99); }
+.settings-nav-item:active { transform: scale(.99); }
+.btn-primary:hover, .btn-send:hover { box-shadow: 0 4px 14px rgba(16, 185, 129, .25); }
+
+/* ---- ログ / チャットの新着エントリ ---- */
+.chat-bubble { animation: bubbleIn .2s ease both; }
+@keyframes bubbleIn {
+  from { opacity: 0; transform: translateY(7px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.log-entry { animation: logSlideIn .22s ease both; }
+@keyframes logSlideIn {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ---- 接続ステータスの脈動 ---- */
+.dot.online,
+.connection-dot.online {
+  animation: statusPulse 2.2s ease-in-out infinite;
+}
+@keyframes statusPulse {
+  0%, 100% { box-shadow: 0 0 8px var(--accent-green); }
+  50% { box-shadow: 0 0 14px var(--accent-green), 0 0 4px var(--accent-green); }
+}
+
+/* ---- プログレスバーの光沢スイープ ---- */
+.progress-fill { position: relative; overflow: hidden; }
+.progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .35), transparent);
+  transform: translateX(-110%);
+  animation: barSheen 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes barSheen {
+  0% { transform: translateX(-110%); }
+  55%, 100% { transform: translateX(110%); }
+}
+
+/* ---- タスク実行中のボックス強調 ---- */
+.current-task-box.executing {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, .35), 0 4px 18px rgba(56, 189, 248, .12);
+  animation: taskGlow 1.8s ease-in-out infinite;
+}
+@keyframes taskGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(56, 189, 248, .25), 0 4px 14px rgba(56, 189, 248, .08); }
+  50% { box-shadow: 0 0 0 1px rgba(56, 189, 248, .45), 0 4px 22px rgba(56, 189, 248, .18); }
+}
+
+/* ---- 更新バナーのボタンも含め既存のスライドを微調整 ---- */
+.update-banner-btn { transition: transform .12s ease, opacity .15s ease; }
+.update-banner-btn:active { transform: scale(.96); }
+
+/* ---- ローディング中の控えめなシマー（接続待ち表示用） ---- */
+.llm-badge.loading { position: relative; overflow: hidden; }
+.llm-badge.loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .18), transparent);
+  transform: translateX(-100%);
+  animation: barSheen 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
