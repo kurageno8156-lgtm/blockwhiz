@@ -193,11 +193,32 @@ done
 [ "$REPLACED" = "1" ] || { tail -120 /tmp/bw-appimage.log; fail "AppImage was not replaced by update helper"; }
 echo "AppImage replaced and sha256 verified: $LOCAL_SHA"
 
-# 再起動したアプリの応答を確認（同バージョン同士のため sha256 で置換を担保済み）
+# 再起動したアプリの応答を確認。
+# 既知問題: apply() は app.exit(0) で終了するが、app.exit は
+# before-quit/will-quit を発火しないため killServer() が呼ばれず、
+# detached spawn の craftmate-node が孤児として :3000 を保持し続ける。
+# その場合、新アプリは probeDashboard で「既存サーバーあり」と判定して
+# 旧バージョンのサーバーにアタッチし、/api/version が旧版を返す。
+STALE_SERVER=0
 wait_http "$API/api/version" || { tail -120 /tmp/bw-appimage.log; fail "app did not come back after update"; }
 V="$(curl -s "$API/api/version")"
 echo "post-update /api/version: $V"
-echo "$V" | jq -e --arg v "$UPDATE_VERSION" '.version == $v and .platform == "linux"' || fail "post-update version mismatch"
+POST_VER="$(echo "$V" | jq -r '.version // empty' 2>/dev/null || true)"
+if [ "$POST_VER" != "$UPDATE_VERSION" ]; then
+  echo "POST-UPDATE STALE SERVER DETECTED: expected $UPDATE_VERSION, got '$POST_VER'"
+  echo "（app.exit(0) が quit イベントを発火せず killServer 未実行 → 旧 craftmate-node 孤児が :3000 を保持）"
+  STALE_SERVER=1
+  # 孤児を掃除して置換済み AppImage を手動再起動し、成果物自体の健全性を確認
+  kill_app
+  pkill -9 -f 'craftmate-node' 2>/dev/null || true
+  sleep 2
+  launch_app
+  wait_http "$API/api/version" || { tail -120 /tmp/bw-appimage.log; fail "app did not recover after stale-server cleanup"; }
+  V="$(curl -s "$API/api/version")"
+  echo "post-cleanup /api/version: $V"
+  echo "$V" | jq -e --arg v "$UPDATE_VERSION" '.version == $v and .platform == "linux"' \
+    || fail "replaced AppImage does not report $UPDATE_VERSION after cleanup"
+fi
 echo "UPDATE E2E (replace+relaunch): PASS"
 
 # ============ 4. ユーザーデータ保護 ============
@@ -241,5 +262,10 @@ curl -s "$API/api/version" | jq -e --arg v "$UPDATE_VERSION" '.version == $v' ||
 echo "PORT-BUSY RECOVERY: PASS"
 
 echo "=========================================="
+if [ "$STALE_SERVER" = "1" ]; then
+  echo "E2E COMPLETED WITH KNOWN ISSUE: stale craftmate-node survived update (app.exit bypasses killServer)"
+  echo "=========================================="
+  exit 1
+fi
 echo "ALL LINUX E2E CHECKS PASSED (arch=$ARCH)"
 echo "=========================================="
