@@ -1,0 +1,53 @@
+name: Windows Portable Update E2E (v1.9.0+fix artifacts)
+
+# 検証専用ブランチ verify/v190-update-fix 上で push 時に実行される。
+# build.yml run 47354416557（fix/update-stale-server, v1.9.0）の
+# Windows Portable 成果物でアプリ内更新の stale-server 修正を検証する。
+
+on:
+  push:
+    branches:
+      - verify/v190-update-fix
+  workflow_dispatch:
+
+jobs:
+  portable-update-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      ARTIFACT_DIR: artifacts
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download v1.9.0 Windows x64 artifacts (run 47354416557)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh run download 47354416557 -n "craftmate-windows-x64" -D artifacts -R "${{ github.repository }}"
+          find artifacts -type f | sort
+
+      - name: Run portable update E2E
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: bash scripts/windows-update-e2e.sh
+
+      - name: Upload E2E logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-update-e2e-logs
+          path: /tmp/bw-win-app.log
+          if-no-files-found: ignore
+
+      - name: Dump logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== /tmp/bw-win-app.log ==="; tail -120 /tmp/bw-win-app.log || true
+          echo "=== processes ==="; tasklist | grep -iE "craftmate|blockwhiz|portable" || true
