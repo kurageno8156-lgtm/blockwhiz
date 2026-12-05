@@ -3,6 +3,8 @@
 Minecraft **Bedrock Edition** 専用の独立ダッシュボードアプリ。
 BlockWhiz 本体とは別アプリであり、BlockWhiz のユーザーデータ・設定には一切アクセスしません。
 
+使い方は [TUTORIAL.md](TUTORIAL.md)（初心者向けステップ形式）を参照してください。
+
 ## 対応範囲（重要）
 
 ### ダッシュボードアプリの対応 OS

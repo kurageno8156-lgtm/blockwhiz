@@ -357,10 +357,10 @@ bash install-blockwhiz-linux.sh --deb        # deb版（x64のみ・sudo実行�
       <p class="platform-desc">BDS の起動/停止・リアルタイムログ・プレイヤー一覧・server.properties 編集・ワールドバックアップを1つの画面で。OIDC 認証（Authorization Code + PKCE）対応。日本語/English。</p>
       <ul class="bedrock-features">
         <li>ローカル BDS 管理（起動/停止/コマンド/ログ/バックアップ）</li>
-        <li>リモート監視（RCON）※リモート時はチャットログ非対応（BDS仕様）</li>
         <li>OIDC Discovery 対応の汎用認証（公開クライアント）</li>
         <li>Windows 優先・Linux/macOS 対応予定</li>
       </ul>
+      <p class="rec-note">※ リモート管理は現バージョン未実装です（標準 BDS は RCON 非対応のため、将来は認証付きエージェント方式を検討）。</p>
       <div class="bedrock-os">
         <span class="badge badge-soon">Windows: ビルド版 近日公開</span>
         <span class="badge badge-soon">Linux: 対応予定</span>
@@ -369,6 +369,7 @@ bash install-blockwhiz-linux.sh --deb        # deb版（x64のみ・sudo実行�
       <p class="rec-note">※ 公式 BDS の配布は Windows/Linux のみです。macOS 版ダッシュボードはローカル BDS の起動・管理には対応しません（公式 BDS が macOS 向けに提供されていないため）。リモート監視は現バージョン未対応です。</p>
       <div class="bedrock-actions">
         <a class="download-button platform-download" href="https://github.com/kurageno8156-lgtm/blockwhiz/tree/main/bedrock-dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v3h14v-3"/></svg><span><strong>ソースコード / ビルド手順</strong><small>bedrock-dashboard/ — GitHub で確認</small></span><span class="button-arrow" aria-hidden="true">↗</span></a>
+        <a class="download-button platform-download" href="https://github.com/kurageno8156-lgtm/blockwhiz/blob/main/bedrock-dashboard/TUTORIAL.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/></svg><span><strong>使い方チュートリアル</strong><small>TUTORIAL.md — 初心者向け手順</small></span><span class="button-arrow" aria-hidden="true">↗</span></a>
         <p class="rec-note">配布用バイナリは今後 GitHub Releases で公開予定です。現時点ではリポジトリからソースを取得し <code>npm install &amp;&amp; npm start</code> で起動できます。</p>
       </div>
     </article>
