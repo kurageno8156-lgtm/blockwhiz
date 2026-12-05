@@ -200,7 +200,11 @@ export class BdsManager {
     const lines = Object.entries(merged)
       .filter(([k]) => clean(k) && !clean(k).startsWith('#') && !clean(k).startsWith('!'))
       .map(([k, v]) => `${clean(k)}=${clean(v)}`);
-    fs.writeFileSync(file, lines.join('\n') + '\n');
+    try {
+      fs.writeFileSync(file, lines.join('\n') + '\n');
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
     return { ok: true };
   }
 
@@ -221,8 +225,12 @@ export class BdsManager {
   writeJson(dir, name, data) {
     const file = this._jsonPath(dir, name);
     if (!file) return { ok: false, error: 'not allowed' };
-    fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
-    return { ok: true };
+    try {
+      fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   }
 
   // ---------- backups ----------
