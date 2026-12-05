@@ -527,14 +527,17 @@ jobs:
           add "$LA/electron/dist-installer/BlockWhiz-${VERSION}-linux-arm64.AppImage.sha256"
           COUNT=$(wc -l < "$LIST")
           if [ "$COUNT" -ne 12 ]; then echo "Expected 12 release assets, got $COUNT"; exit 1; fi
-          # 許可リスト外の BlockWhiz-* が紛れていないか検査（.blockmap はアップロード対象外のため除外）
+          # 許可リスト外の BlockWhiz-* が紛れていないか検査
+          # （.blockmap と Windows *.exe.sha256 サイドカーはアップロード対象外のため除外。
+          #   Windows 側はチェックサム生成ステップが .exe.sha256 を出力するが、
+          #   正式リリース資産は12ファイルの許可リストのみ）
           {
             find "$WIN" -maxdepth 1 -type f -name 'BlockWhiz-*'
             find "$LX" -maxdepth 1 -type f -name 'BlockWhiz-*'
             find "$LX/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
             find "$LA" -maxdepth 1 -type f -name 'BlockWhiz-*'
             find "$LA/electron/dist-installer" -maxdepth 1 -type f -name 'BlockWhiz-*'
-          } | grep -v '\.blockmap$' | sort > /tmp/release-assets-found.txt
+          } | grep -vE '\.(blockmap|exe\.sha256)$' | sort > /tmp/release-assets-found.txt
           sort "$LIST" > /tmp/release-assets-expected.txt
           EXTRA=$(comm -13 /tmp/release-assets-expected.txt /tmp/release-assets-found.txt || true)
           if [ -n "$EXTRA" ]; then
