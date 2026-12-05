@@ -1431,17 +1431,27 @@ function openVoiceModal() {
   }
 }
 
+// 録音キャンセル: 停止 → マイク解放 → データ破棄 → キャンセル表示
+function cancelRecording() {
+  if (mediaRecorder) {
+    mediaRecorder.onstop = null;
+    try { mediaRecorder.stop(); } catch (_) {}
+    mediaRecorder = null;
+  }
+  recordedChunks = [];
+  discardRecording();
+  releaseMic();
+  stopRecTimer();
+  recStarting = false;
+  setVoiceState('idle');
+  voiceSetMsg(translate('voiceCancelled'));
+  refreshMicPermission();
+}
+
 function requestCloseVoiceModal() {
   if (voiceRecordingActive()) {
     if (!confirm(translate('voiceCancelConfirm'))) return;
-    mediaRecorder.onstop = null;
-    mediaRecorder.stop();
-    mediaRecorder = null;
-    recordedChunks = [];
-    releaseMic();
-    stopRecTimer();
-    recStarting = false;
-    setVoiceState('idle');
+    cancelRecording();
   } else if (recordedBlob) {
     if (!confirm(translate('voiceCloseConfirm'))) return;
     discardRecording();
@@ -1463,15 +1473,7 @@ if (btnRecStop) btnRecStop.addEventListener('click', () => { if (voiceRecordingA
 if (btnRecCancel) btnRecCancel.addEventListener('click', () => {
   if (!voiceRecordingActive()) return;
   if (!confirm(translate('voiceCancelConfirm'))) return;
-  mediaRecorder.onstop = null;
-  mediaRecorder.stop();
-  mediaRecorder = null;
-  recordedChunks = [];
-  releaseMic();
-  stopRecTimer();
-  recStarting = false;
-  setVoiceState('idle');
-  voiceSetMsg('');
+  cancelRecording();
 });
 if (btnVoiceClose) btnVoiceClose.addEventListener('click', requestCloseVoiceModal);
 if (btnVoiceDiscard) btnVoiceDiscard.addEventListener('click', () => {
