@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using CraftMateRelease;
 
 internal static class ReleasePaginationTests
@@ -65,6 +66,33 @@ internal static class ReleasePaginationTests
         Assert(selected.Contains("v1.10.0"), "selects highest numeric stable version across pages");
         Assert(!selected.Contains("bedrock-dashboard"), "ignores other product tags");
 
+        int apiErrorCalls = 0;
+        bool apiErrorPropagated = false;
+        try
+        {
+            ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+            {
+                apiErrorCalls++;
+                if (apiErrorCalls == 1)
+                    return new ReleasePageResponse(Page(Release("v1.9.0", false, false)),
+                        "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"");
+                throw new WebException("mock API unavailable");
+            });
+        }
+        catch (WebException) { apiErrorPropagated = true; }
+        Assert(apiErrorPropagated && apiErrorCalls == 2, "propagates API errors instead of returning the older page's release");
+
+        bool timeoutPropagated = false;
+        try
+        {
+            ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+            {
+                throw new TimeoutException("mock request timeout");
+            });
+        }
+        catch (TimeoutException) { timeoutPropagated = true; }
+        Assert(timeoutPropagated, "propagates timeouts instead of returning a fallback release");
+
         string commaTitle = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"; title=\"page, two\"";
         Assert(ReleasePagination.GetNextPageUri(commaTitle, Repository, 1).Query == "?per_page=100&page=2", "does not split commas inside quoted Link parameters");
         string multipleRelations = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"prev next\"";
@@ -103,6 +131,10 @@ internal static class ReleasePaginationTests
         {
             ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=4>; rel=\"next\"", Repository, 1);
         }, "rejects skipped page numbers");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 2);
+        }, "rejects duplicate/current page links");
 
         int boundedCalls = 0;
         ThrowsInvalidData(delegate
@@ -121,6 +153,14 @@ internal static class ReleasePaginationTests
         try { ReleasePagination.FetchLatestStableReleaseJson("evil.example/other/path", delegate(Uri uri) { throw new Exception("must not call"); }); }
         catch (ArgumentException) { badRepoRejected = true; }
         Assert(badRepoRejected, "validates repository input before making requests");
+
+        string setupSource = File.ReadAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Setup.cs"));
+        string updaterSource = File.ReadAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Updater.cs"));
+        Assert(setupSource.Contains("ReleasePagination.FetchLatestStableReleaseJson") &&
+            updaterSource.Contains("ReleasePagination.FetchLatestStableReleaseJson"), "Setup and Updater both use the shared release selector");
+        Assert(setupSource.Contains("if (installerUrl != null)") &&
+            setupSource.IndexOf("HandoffToOfficialInstaller(installerUrl", StringComparison.Ordinal) > setupSource.IndexOf("if (installerUrl != null)", StringComparison.Ordinal),
+            "Setup only launches the fallback installer after a verified asset URL is resolved");
 
         ThrowsInvalidData(delegate
         {

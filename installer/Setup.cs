@@ -647,13 +647,7 @@ namespace CraftMateSetup
             sha256 = null;
             string json = _latestReleaseJson;
             if (string.IsNullOrEmpty(json))
-            {
-                try
-                {
-                    json = FetchLatestBlockWhizReleaseJson();
-                }
-                catch { return null; }
-            }
+                json = FetchLatestBlockWhizReleaseJson();
             if (string.IsNullOrEmpty(json)) return null;
 
             const string nameMarker = "\"name\":\"";
