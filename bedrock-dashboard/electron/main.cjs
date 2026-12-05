@@ -15,8 +15,13 @@ async function boot() {
   const dataDir = app.getPath('userData');
   const { createApp } = await import('../src/app.mjs');
   const { createElectronTokenStore } = await import('../src/tokens.mjs');
-  const { createUnavailableSecretStore } = await import('../src/secrets.mjs');
-  const encryptionAvailable = safeStorage.isEncryptionAvailable();
+  const { createFileSecretStore, createUnavailableSecretStore } = await import('../src/secrets.mjs');
+  // Linux で libsecret/kwallet が無い場合、safeStorage は 'basic_text'
+  // バックエンド（実質無暗号）を選び得る。isEncryptionAvailable() だけでは
+  // 検出できないため、バックエンド名も確認してフェイルクローズする。
+  const backend = typeof safeStorage.getSelectedStorageBackend === 'function'
+    ? safeStorage.getSelectedStorageBackend() : '';
+  const encryptionAvailable = safeStorage.isEncryptionAvailable() && backend !== 'basic_text';
   const tokenStore = encryptionAvailable
     ? createElectronTokenStore(safeStorage)
     : null;
@@ -24,8 +29,10 @@ async function boot() {
     dataDir,
     tokenStore,
     // OS の暗号化ストレージが使えない場合、Client Secret の保存は
-    // 平文フォールバックせず安全に失敗させる。
-    secretStore: encryptionAvailable ? undefined : createUnavailableSecretStore(),
+    // 平文・実質無暗号フォールバックせず安全に失敗させる。
+    secretStore: encryptionAvailable
+      ? createFileSecretStore(tokenStore, dataDir)
+      : createUnavailableSecretStore(),
     appVersion: app.getVersion(),
     persistSessions: true,
   });

@@ -47,8 +47,13 @@ export async function createApp(options = {}) {
     persistFile: options.persistSessions === false ? null : path.join(dataDir, 'sessions.enc.json'),
   });
   const bds = new BdsManager(dataDir);
-  // Client Secret 用の暗号化ストア。tokenStore が無い環境では利用不可（安全に失敗）。
-  const secretStore = options.secretStore || createFileSecretStore(tokenStore, dataDir);
+  // Client Secret 用の暗号化ストア。
+  // 既定では安全側（利用不可）に倒す。ファイル AES フォールバックは
+  // 鍵(tokens.key)と暗号文が同じ dataDir に置かれるため、テスト等で
+  // 明示的に allowFileSecretStore を有効にした場合のみ使う。
+  // Electron は safeStorage ベースの tokenStore を渡すため実質 OS 暗号化。
+  const secretStore = options.secretStore
+    || (options.allowFileSecretStore ? createFileSecretStore(tokenStore, dataDir) : createUnavailableSecretStore());
   const providerOverrides = options.providerOverrides || {};
   const sseClients = new Set();
   bds.subscribe((entry) => {
@@ -173,6 +178,11 @@ export async function createApp(options = {}) {
       if (!checkCsrf(req, [`127.0.0.1:${cfg.port}`, `localhost:${cfg.port}`])) return err(403, 'forbidden');
       if (method === 'GET') return json(200, { ok: true, config: { oidcIssuer: cfg.oidcIssuer, oidcClientId: cfg.oidcClientId, oidcConfigured: !!(cfg.oidcClientId && (cfg.authProvider === 'github' || cfg.oidcIssuer)), auth: authPub() } });
       if (method === 'POST') {
+        // /api/setup は未設定時のブートストラップ専用。設定済み（ログイン可能な状態）の
+        // 認証情報変更は必ずログイン済みの /api/auth/config を経由させる。
+        // これにより、ローカルの非ブラウザプロセスが issuer を攻撃者サーバーへ
+        // 差し替えて client_secret を窃取する経路を塞ぐ。
+        if (authPub().configured) return err(401, 'authRequired');
         const body = await readBody(req);
         const r = saveAuthConfig(body);
         if (r.error) return err(r.error === 'secretUnavailable' ? 503 : 400, r.error);
@@ -421,6 +431,8 @@ export async function createApp(options = {}) {
     for (const c of sseClients) { try { c.end(); } catch (_) {} }
     sseClients.clear();
     try { await bds.shutdown(); } catch (_) {}
+    // keep-alive 接続が残っていても確実に終了できるよう全接続を切断する
+    try { server.closeAllConnections?.(); } catch (_) {}
     return new Promise(r => server.close(r));
   }
 

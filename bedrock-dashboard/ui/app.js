@@ -198,9 +198,9 @@
     };
     const secret = $('#setup-secret')?.value || '';
     if (secret) body.clientSecret = secret;
-    await api('/api/setup', { method: 'POST', body });
-    $('#setup-msg').textContent = 'OK';
-    setTimeout(() => window.location.href = '/auth/login', 300);
+    const r = await api('/api/setup', { method: 'POST', body });
+    $('#setup-msg').textContent = r.ok === false ? (r.error || 'error') : 'OK';
+    if (r.ok !== false) setTimeout(() => window.location.href = '/auth/login', 300);
   });
   $('#logout-btn').addEventListener('click', async () => {
     await fetch('/auth/logout', { method: 'POST' });
@@ -436,6 +436,7 @@
     status.textContent = [
       auth.providerName || auth.provider,
       auth.hasSecret ? (state.lang === 'ja' ? 'Client Secret: 設定済み' : 'Client Secret: set') : (state.lang === 'ja' ? 'Client Secret: 未設定' : 'Client Secret: not set'),
+      auth.secretStorageAvailable === false ? (state.lang === 'ja' ? '（OS 暗号化ストレージ利用不可: Secret 保存不可）' : ' (OS encrypted storage unavailable: cannot save Secret)') : '',
       auth.configured ? '' : (state.lang === 'ja' ? '（未設定）' : ' (not configured)'),
     ].filter(Boolean).join(' — ');
   }
@@ -453,7 +454,10 @@
     const r = await api('/api/auth/config', { method: 'POST', body });
     if (r.auth) loadAuthForm(r.auth);
     $('#auth-secret').value = '';
-    $('#auth-status').textContent = state.lang === 'ja' ? '保存しました' : 'Saved';
+    // 503（OS 暗号化不可）等のエラーは握りつぶさず表示する
+    $('#auth-status').textContent = r.ok === false
+      ? (r.error || (state.lang === 'ja' ? '保存に失敗しました' : 'Save failed'))
+      : (state.lang === 'ja' ? '保存しました' : 'Saved');
   });
 
   $('#auth-test')?.addEventListener('click', async () => {

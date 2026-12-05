@@ -27,7 +27,13 @@ export function createFileSecretStore(tokenStore, dir) {
   return {
     file,
     get available() { return !!tokenStore; },
-    has(key) { return key in load(); },
+    has(key) {
+      const enc = load()[key];
+      // 暗号文が存在するだけでなく、実際に復号できることを確認する。
+      // 鍵欠損・破損時に hasSecret=true でログイン不可になる不整合を防ぐ。
+      if (!enc || !tokenStore) return false;
+      try { tokenStore.decrypt(enc); return true; } catch { return false; }
+    },
     get(key) {
       const enc = load()[key];
       if (!enc || !tokenStore) return null;

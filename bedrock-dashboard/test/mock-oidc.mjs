@@ -82,7 +82,7 @@ export async function startMockProvider({ issuer = null, badSignature = false, w
   const issuerUrl = `http://127.0.0.1:${port}`;
   return {
     issuer: issuerUrl, port, server, state,
-    close: () => new Promise(r => server.close(r)),
+    close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); }),
   };
 }
 
@@ -137,7 +137,7 @@ export async function startMockGithub({ expectedSecret = null, userId = 42 } = {
       token: `${base}/login/oauth/access_token`,
       userinfo: `${base}/user`,
     },
-    close: () => new Promise(r => server.close(r)),
+    close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); }),
   };
 }
 
