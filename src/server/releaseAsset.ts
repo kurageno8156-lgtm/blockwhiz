@@ -6,24 +6,26 @@ export interface ReleaseAsset {
 
 export interface GitHubRelease {
   tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   html_url?: string;
   assets?: ReleaseAsset[];
 }
 
-// BlockWhiz 本体のリリースタグは vX.Y.Z 形式。
-// bedrock-dashboard-vX.Y.Z など別アプリのリリースが releases/latest に
-// 選ばれても取り違えないよう、タグ形式で明示的にフィルタする。
+// BlockWhiz 本体の安定版リリースタグは vX.Y.Z 形式のみ。
+// bedrock-dashboard-vX.Y.Z や RC 版（vX.Y.Z-rc.1 等）、draft/prerelease を
+// 取り違えないよう、Setup.cs / Updater.cs と同一条件でフィルタする。
 const BLOCKWHIZ_TAG = /^v\d+\.\d+\.\d+$/;
 
 export function isBlockWhizReleaseTag(tag: string | undefined | null): boolean {
   return typeof tag === 'string' && BLOCKWHIZ_TAG.test(tag);
 }
 
-// releases 一覧（created_at 降順）から最初の BlockWhiz リリースを返す。
-// 見つからなければ undefined。
+// releases 一覧（created_at 降順）から最初の適格な安定版 BlockWhiz リリースを返す。
+// draft / prerelease は必ず除外し、見つからなければ undefined を返す。
 export function selectBlockWhizRelease<T extends GitHubRelease>(releases: T[] | undefined | null): T | undefined {
   if (!releases || releases.length === 0) return undefined;
-  return releases.find(r => isBlockWhizReleaseTag(r && r.tag_name));
+  return releases.find(r => Boolean(r) && r.draft !== true && r.prerelease !== true && isBlockWhizReleaseTag(r.tag_name));
 }
 
 // latest GitHub リリースの assets から自OS/arch用インストーラーを選択する。

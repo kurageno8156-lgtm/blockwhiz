@@ -667,7 +667,7 @@ export class WebServer {
           });
           clearTimeout(timer);
           if (!gh.ok) throw new Error(`GitHub API ${gh.status}`);
-          const list = await gh.json() as Array<{ tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> }>;
+          const list = await gh.json() as Array<{ tag_name?: string; draft?: boolean; prerelease?: boolean; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> }>;
           const rel = selectBlockWhizRelease(list);
           if (!rel) throw new Error('No BlockWhiz release found');
           this.updateCheckCache = { at: now, data: rel };

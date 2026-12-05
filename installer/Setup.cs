@@ -549,12 +549,13 @@ namespace CraftMateSetup
             {
                 Dictionary<string, object> candidate = item as Dictionary<string, object>;
                 if (candidate == null) continue;
-                object draftObj, prereleaseObj;
+                object draftObj, prereleaseObj, tagObj;
                 if (candidate.TryGetValue("draft", out draftObj) && draftObj is bool && (bool)draftObj) continue;
                 if (candidate.TryGetValue("prerelease", out prereleaseObj) && prereleaseObj is bool && (bool)prereleaseObj) continue;
+                if (!candidate.TryGetValue("tag_name", out tagObj)) continue;
                 if (!System.Text.RegularExpressions.Regex.IsMatch(
-                        Convert.ToString(candidate["tag_name"]),
-                        "^v?(\\d+\\.\\d+\\.\\d+)(?:$|-)",
+                        Convert.ToString(tagObj) ?? String.Empty,
+                        "^v\\d+\\.\\d+\\.\\d+$",
                         System.Text.RegularExpressions.RegexOptions.CultureInvariant)) continue;
                 return serializer.Serialize(candidate);
             }
