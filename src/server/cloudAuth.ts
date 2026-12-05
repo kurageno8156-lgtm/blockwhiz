@@ -82,6 +82,10 @@ function authBaseUrl(): string | null {
   return null; // 非https・非loopback は拒否
 }
 
+export function cloudAuthBaseUrl(): string | null {
+  return authBaseUrl();
+}
+
 export function cloudAuthConfigured(): boolean {
   return authBaseUrl() !== null;
 }
