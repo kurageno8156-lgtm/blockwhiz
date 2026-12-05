@@ -1,13 +1,9 @@
-// Bedrock Dashboard Electron メインプロセス。
-// 内蔵 HTTP サーバーを起動し、BrowserWindow で UI を表示する。
+// Bedrock Dashboard Electron メインプロセス（CommonJS）。
+// ESM の src/app.mjs を dynamic import で読み込む（asar 内 ESM エントリの問題を回避）。
 // トークンは safeStorage (OS キーチェーン/DPAPI) で暗号化して保管する。
-import { app, BrowserWindow, safeStorage, shell } from 'electron';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createApp } from '../src/app.mjs';
-import { createElectronTokenStore } from '../src/tokens.mjs';
+const { app, BrowserWindow, safeStorage, shell } = require('electron');
+const path = require('node:path');
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
@@ -17,6 +13,8 @@ let win = null;
 async function boot() {
   app.setName('Bedrock Dashboard');
   const dataDir = app.getPath('userData');
+  const { createApp } = await import('../src/app.mjs');
+  const { createElectronTokenStore } = await import('../src/tokens.mjs');
   const tokenStore = safeStorage.isEncryptionAvailable()
     ? createElectronTokenStore(safeStorage)
     : null;

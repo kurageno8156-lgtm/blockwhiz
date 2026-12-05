@@ -6,7 +6,7 @@
   "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
   "type": "module",
   "private": true,
-  "main": "electron/main.mjs",
+  "main": "electron/main.cjs",
   "engines": {
     "node": ">=20"
   },
