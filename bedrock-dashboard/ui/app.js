@@ -6,6 +6,33 @@
   const state = { lang: 'ja', me: null, config: null, tab: 'dashboard', jsonName: 'allowlist.json', logs: [] };
   const STR = {}; // クライアント側はサーバーの errors/events 文言は使わず簡易辞書
 
+  // ログイン失敗時にサーバーが ?login_error=<key> で返すエラーの表示文言
+  const LOGIN_ERRORS = {
+    ja: {
+      oidcNotConfigured: 'OIDC が設定されていません。設定で Issuer / Client ID を入力してください。',
+      providerDenied: 'プロバイダーがログインを拒否しました。',
+      invalidState: 'ログイン状態が無効です。もう一度サインインしてください。',
+      discoveryFailed: 'プロバイダー情報の取得に失敗しました。Issuer URL を確認してください。',
+      tokenExchangeFailed: 'トークン交換に失敗しました。Client ID / Client Secret を確認してください。',
+      tokenVerifyFailed: 'ID トークンの検証に失敗しました。',
+      userInfoFailed: 'ユーザー情報の取得に失敗しました。',
+      loginFailed: 'ログインに失敗しました。もう一度お試しください。',
+    },
+    en: {
+      oidcNotConfigured: 'OIDC is not configured. Set the Issuer / Client ID in Settings.',
+      providerDenied: 'The provider denied the sign-in request.',
+      invalidState: 'Invalid login state. Please sign in again.',
+      discoveryFailed: 'Failed to fetch provider information. Check the Issuer URL.',
+      tokenExchangeFailed: 'Token exchange failed. Check the Client ID / Client Secret.',
+      tokenVerifyFailed: 'ID token verification failed.',
+      userInfoFailed: 'Failed to fetch user information.',
+      loginFailed: 'Login failed. Please try again.',
+    },
+  };
+  function loginErrorText(key) {
+    return (LOGIN_ERRORS[state.lang] && LOGIN_ERRORS[state.lang][key]) || LOGIN_ERRORS.ja[key] || key;
+  }
+
   const CLIENT_I18N = {
     ja: {
       playersEmpty: 'プレイヤー情報を取得できません',
@@ -44,34 +71,12 @@
   function showMain() { $('#login-view').classList.add('hidden'); $('#main-view').classList.remove('hidden'); }
 
   // --- i18n ---
-  function applyI18n() {
-    $$('[data-i18n]').forEach(el => { el.textContent = i18nGet(el.dataset.i18n); });
-    $$('[data-i18n-ph]').forEach(el => { el.placeholder = i18nGet(el.dataset.i18nPh); });
-    document.documentElement.lang = state.lang;
-    $$('.lang-btn').forEach(b => { b.textContent = state.lang === 'ja' ? 'English' : '日本語'; });
-    loadSettingsForm();
-  }
-  function i18nGet(key) {
-    // サーバー辞書は公開APIが無いので、HTMLのdata-i18nは初期値(ja)を使い、
-    // en の場合は既知キーを簡易マップ。完全な辞書は index.html 初期値=ja、
-    // 切替時は辞書をクライアントに埋め込む方式にするため /api/i18n を利用。
-    return I18N[state.lang]?.[key] ?? I18N.ja[key] ?? key;
-  }
-  let I18N = { ja: {}, en: {} };
-  async function loadI18n() {
-    try {
-      const r = await fetch('/api/i18n');
-      const j = await r.json();
-      state.lang = j.lang || 'ja';
-      // サーバーは辞書を返さないので、クライアント側に最小辞書を持つ
-    } catch (_) {}
-    // クライアント辞書は index.html の data-i18n 初期値(ja)を尊重し、
-    // en 時は data-i18n-en 属性があれば使う。ここでは簡易に辞書を同梱。
-    I18N = CLIENT_STRINGS;
-    applyStaticStrings();
-  }
+  // 日本語は HTML の data-i18n 初期値が正。起動時に退避し、言語切替で双方向に復元する。
+  const JA_TEXT = new Map();
+  const JA_PH = new Map();
+  $$('[data-i18n]').forEach(el => JA_TEXT.set(el, el.textContent));
+  $$('[data-i18n-ph]').forEach(el => JA_PH.set(el, el.placeholder));
 
-  // data-i18n の ja/en 辞書（index.html の初期テキストが ja。en はここで上書き）
   const CLIENT_STRINGS = {
     ja: {},
     en: {
@@ -108,12 +113,35 @@
       $$('[data-i18n]').forEach(el => { const v = CLIENT_STRINGS.en[el.dataset.i18n]; if (v) el.textContent = v; });
       $$('[data-i18n-ph]').forEach(el => { const v = CLIENT_STRINGS.en[el.dataset.i18nPh]; if (v) el.placeholder = v; });
     } else {
-      // ja は HTML 初期値のまま（data-i18n の日本語が既に入っている）
-      $$('[data-i18n]').forEach(el => { /* keep html default */ });
+      // ja: 起動時に退避した HTML 初期値へ復元する（en から戻れるようにする）
+      JA_TEXT.forEach((v, el) => { el.textContent = v; });
+      JA_PH.forEach((v, el) => { el.placeholder = v; });
     }
     document.documentElement.lang = state.lang;
     $$('.lang-btn').forEach(b => { b.textContent = state.lang === 'ja' ? 'English' : '日本語'; });
   }
+
+  // --- 言語設定の永続化 ---
+  // localStorage は未ログイン（ログイン画面）でも使える端末内設定。
+  // ログイン後はサーバーの config.lang と同期する。
+  const LS_LANG = 'bd-lang';
+  function readStoredLang() {
+    try {
+      const v = localStorage.getItem(LS_LANG);
+      return v === 'ja' || v === 'en' ? v : null;
+    } catch (_) { return null; }
+  }
+  function storeLang(lang) {
+    try { localStorage.setItem(LS_LANG, lang); } catch (_) {}
+  }
+  function persistLangToServer() {
+    if (!state.me) return;
+    // 設定 PATCH は部分更新可。失敗しても画面言語は localStorage で維持される。
+    api('/api/settings', { method: 'POST', body: { lang: state.lang } }).catch(() => {});
+  }
+  // 起動時: 端末内の言語選択を最優先で適用（ログイン画面でも即反映）
+  state.lang = readStoredLang() || 'ja';
+  applyStaticStrings();
 
   // --- UI 外観設定（テーマ/モーション/角丸/文字サイズ） ---
   const UI_KEYS = { theme: 'uiTheme', motion: 'uiMotion', motionLevel: 'uiMotionLevel', radius: 'uiRadius', fontSize: 'uiFontSize' };
@@ -208,7 +236,9 @@
   });
   $$('.lang-btn').forEach(b => b.addEventListener('click', () => {
     state.lang = state.lang === 'ja' ? 'en' : 'ja';
+    storeLang(state.lang);
     applyStaticStrings();
+    persistLangToServer();
   }));
 
   // --- status / SSE ---
@@ -385,6 +415,17 @@
     const r = await api('/api/settings');
     if (!r.ok) return;
     state.config = r.config;
+    // サーバーの言語設定と端末内設定を同期。端末内で明示的に選んだ言語を優先する。
+    const stored = readStoredLang();
+    const serverLang = r.config.lang === 'en' ? 'en' : 'ja';
+    if (stored && stored !== serverLang) {
+      state.lang = stored;
+      persistLangToServer();
+    } else {
+      state.lang = serverLang;
+      storeLang(state.lang);
+    }
+    applyStaticStrings();
     $('#set-bdsdir').value = r.config.bdsDir || '';
     $('#set-allowraw').checked = !!r.config.allowRawCommands;
     loadAuthForm(r.auth);
@@ -407,6 +448,7 @@
     const saved = await api('/api/settings', { method: 'POST', body });
     if (saved.config) applyUiPrefs(saved.config);
     state.lang = body.lang;
+    storeLang(state.lang);
     applyStaticStrings();
     const msg = $('#settings-msg');
     msg.innerHTML = '';
@@ -478,6 +520,14 @@
 
   // --- boot ---
   async function boot() {
+    // ログイン失敗リダイレクト（/?login_error=<key>）をローカライズして表示
+    const loginErr = new URLSearchParams(location.search).get('login_error');
+    if (loginErr) {
+      const el = $('#login-error');
+      el.textContent = loginErrorText(loginErr);
+      el.classList.remove('hidden');
+      try { history.replaceState(null, '', location.pathname); } catch (_) {}
+    }
     // セッション確認
     try {
       const me = await api('/api/me');

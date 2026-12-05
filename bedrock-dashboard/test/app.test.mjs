@@ -48,13 +48,14 @@ test('OIDC 正常系: ログイン→セッション→API→ログアウト', a
   assert.equal(me2.status, 401);
 });
 
-test('OIDC 未設定時は login が 400', async (t) => {
+test('OIDC 未設定時は login がエラー付きでログイン画面へリダイレクト', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdash-test-'));
   const app = await createApp({ dataDir });
   const { port } = await app.listen(0, '127.0.0.1');
   t.after(async () => { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
   const r = await fetch(`http://127.0.0.1:${port}/auth/login`, { redirect: 'manual' });
-  assert.equal(r.status, 400);
+  assert.equal(r.status, 302);
+  assert.match(r.headers.get('location') || '', /login_error=oidcNotConfigured/);
 });
 
 test('不正 state は拒否される', async (t) => {
@@ -66,7 +67,8 @@ test('不正 state は拒否される', async (t) => {
   const cb = r2.headers.get('location');
   const bad = cb.replace(/state=[^&]+/, 'state=forged-state-value');
   const r3 = await fetch(bad, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=invalidState/);
   assert.equal(r3.headers.get('set-cookie'), null);
 });
 
@@ -76,7 +78,8 @@ test('nonce 不一致の ID Token は拒否', async (t) => {
   const authUrl = r.headers.get('location');
   const r2 = await fetch(authUrl, { redirect: 'manual' });
   const r3 = await fetch(r2.headers.get('location'), { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenVerifyFailed/);
 });
 
 test('署名不正（別鍵）の ID Token は拒否', async (t) => {
@@ -85,7 +88,8 @@ test('署名不正（別鍵）の ID Token は拒否', async (t) => {
   const authUrl = r.headers.get('location');
   const r2 = await fetch(authUrl, { redirect: 'manual' });
   const r3 = await fetch(r2.headers.get('location'), { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenVerifyFailed/);
 });
 
 test('期限切れ ID Token は拒否', async (t) => {
@@ -94,13 +98,15 @@ test('期限切れ ID Token は拒否', async (t) => {
   const authUrl = r.headers.get('location');
   const r2 = await fetch(authUrl, { redirect: 'manual' });
   const r3 = await fetch(r2.headers.get('location'), { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenVerifyFailed/);
 });
 
 test('discovery issuer 不一致は拒否', async (t) => {
   const { base } = await setup(t, { discoveryIssuerMismatch: true });
   const r = await fetch(`${base}/auth/login`, { redirect: 'manual' });
-  assert.equal(r.status, 502);
+  assert.equal(r.status, 302);
+  assert.match(r.headers.get('location') || '', /login_error=discoveryFailed/);
 });
 
 test('CSRF: クロスオリジン POST は拒否', async (t) => {

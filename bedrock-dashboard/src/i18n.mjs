@@ -42,6 +42,10 @@ const JA = {
   errors: {
     authRequired: '認証が必要です', forbidden: '権限がありません', notFound: '見つかりません', badRequest: '不正なリクエスト',
     oidcNotConfigured: 'OIDC が設定されていません', loginFailed: 'ログインに失敗しました', sessionExpired: 'セッションの有効期限が切れました。再度ログインしてください',
+    providerDenied: 'プロバイダーがログインを拒否しました', invalidState: 'ログイン状態が無効です。もう一度サインインしてください',
+    discoveryFailed: 'プロバイダー情報の取得に失敗しました。Issuer URL を確認してください',
+    tokenExchangeFailed: 'トークン交換に失敗しました。Client ID / Client Secret を確認してください',
+    tokenVerifyFailed: 'ID トークンの検証に失敗しました', userInfoFailed: 'ユーザー情報の取得に失敗しました',
     bdsNotRunning: 'BDS が起動していません', cmdNotAllowed: 'このコマンドは許可されていません', rconFailed: 'リモート監視は未対応です',
     serverError: 'サーバーエラー', conflict: '競合', fileNotFound: 'ファイルが見つかりません',
     secretUnavailable: 'OS の暗号化ストレージが利用できないため Client Secret を保存できません',
@@ -97,6 +101,10 @@ const EN = {
   errors: {
     authRequired: 'Authentication required', forbidden: 'Forbidden', notFound: 'Not found', badRequest: 'Bad request',
     oidcNotConfigured: 'OIDC is not configured', loginFailed: 'Login failed', sessionExpired: 'Session expired. Please sign in again',
+    providerDenied: 'The provider denied the sign-in request', invalidState: 'Invalid login state. Please sign in again',
+    discoveryFailed: 'Failed to fetch provider information. Check the Issuer URL',
+    tokenExchangeFailed: 'Token exchange failed. Check the Client ID / Client Secret',
+    tokenVerifyFailed: 'ID token verification failed', userInfoFailed: 'Failed to fetch user information',
     bdsNotRunning: 'BDS is not running', cmdNotAllowed: 'Command not allowed', rconFailed: 'Remote monitoring not supported',
     serverError: 'Server error', conflict: 'Conflict', fileNotFound: 'File not found',
     secretUnavailable: 'OS encrypted storage is unavailable; cannot save Client Secret',
