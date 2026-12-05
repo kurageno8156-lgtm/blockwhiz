@@ -4,6 +4,28 @@ export interface ReleaseAsset {
   digest?: string;
 }
 
+export interface GitHubRelease {
+  tag_name?: string;
+  html_url?: string;
+  assets?: ReleaseAsset[];
+}
+
+// BlockWhiz 本体のリリースタグは vX.Y.Z 形式。
+// bedrock-dashboard-vX.Y.Z など別アプリのリリースが releases/latest に
+// 選ばれても取り違えないよう、タグ形式で明示的にフィルタする。
+const BLOCKWHIZ_TAG = /^v\d+\.\d+\.\d+$/;
+
+export function isBlockWhizReleaseTag(tag: string | undefined | null): boolean {
+  return typeof tag === 'string' && BLOCKWHIZ_TAG.test(tag);
+}
+
+// releases 一覧（created_at 降順）から最初の BlockWhiz リリースを返す。
+// 見つからなければ undefined。
+export function selectBlockWhizRelease<T extends GitHubRelease>(releases: T[] | undefined | null): T | undefined {
+  if (!releases || releases.length === 0) return undefined;
+  return releases.find(r => isBlockWhizReleaseTag(r && r.tag_name));
+}
+
 // latest GitHub リリースの assets から自OS/arch用インストーラーを選択する。
 // BlockWhiz（electron-builder 命名）を優先し、旧 CraftMate 命名も互換のため許容する。
 // 見つからなければ undefined を返し、呼び出し側は downloadUrl=null とする。

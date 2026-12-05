@@ -37,7 +37,7 @@ import {
   cloudRequestPasswordReset, cloudConfirmPasswordReset,
   cloudDeleteAccount, cloudChangeEmail,
 } from './cloudAuth.js';
-import { findReleaseAsset } from './releaseAsset.js';
+import { findReleaseAsset, selectBlockWhizRelease } from './releaseAsset.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -659,14 +659,18 @@ export class WebServer {
         if (!this.updateCheckCache || now - this.updateCheckCache.at > 10 * 60 * 1000) {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), 8000);
-          const gh = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+          // releases/latest は bedrock-dashboard 等の別アプリリリースを
+          // 返し得るため、一覧から BlockWhiz タグ（vX.Y.Z）のみを選択する。
+          const gh = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
             headers: { 'User-Agent': 'CraftMate', Accept: 'application/vnd.github+json' },
             signal: ctrl.signal,
           });
           clearTimeout(timer);
           if (!gh.ok) throw new Error(`GitHub API ${gh.status}`);
-          const data = await gh.json() as { tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> };
-          this.updateCheckCache = { at: now, data };
+          const list = await gh.json() as Array<{ tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> }>;
+          const rel = selectBlockWhizRelease(list);
+          if (!rel) throw new Error('No BlockWhiz release found');
+          this.updateCheckCache = { at: now, data: rel };
         }
         const rel = this.updateCheckCache.data;
         const latest = String(rel.tag_name || '').replace(/^v/, '');
@@ -707,7 +711,7 @@ export class WebServer {
         res.json({
           currentVersion: current, latestVersion: null, updateAvailable: false,
           platform, arch, updateMode: this.detectUpdateMode(), assetName: null, downloadUrl: null, assetDigest: null,
-          releaseUrl: `https://github.com/${repo}/releases/latest`,
+          releaseUrl: `https://github.com/${repo}/releases`,
           canAutoUpdate: platform === 'win32' ||
             (platform === 'linux' && process.env.APPIMAGE),
           checkError: 'Could not reach GitHub to check for updates.',

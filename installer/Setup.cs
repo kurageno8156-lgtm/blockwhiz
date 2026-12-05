@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -372,7 +374,9 @@ namespace CraftMateSetup
         private PictureBox _picAppIcon;
 
         private const string CurrentVersion = "1.6.3";
-        private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases/latest";
+        // releases/latest は bedrock-dashboard 等の別アプリリリースを
+        // 返し得るため、一覧から BlockWhiz タグ（vX.Y.Z）のみを選択する。
+        private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases?per_page=30";
         // ダウンロード URL は固定しない。リリース構成が変わっても
         // 最新リリースのアセットから実行時に解決する（app_payload.zip 廃止済み）。
 
@@ -520,17 +524,51 @@ namespace CraftMateSetup
             return 0;
         }
 
+        /// <summary>
+        /// GitHub のリリース一覧から BlockWhiz の最新リリース（vX.Y.Z タグ）
+        /// を1件選び、そのリリースオブジェクトの JSON を返す。
+        /// bedrock-dashboard-vX.Y.Z など別アプリのタグや draft/prerelease は除外する。
+        /// </summary>
+        private static string FetchLatestBlockWhizReleaseJson()
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
+            req.UserAgent = "CraftMateSetup";
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 30000;
+            string json;
+            using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+            using (StreamReader reader = new StreamReader(res.GetResponseStream()))
+            {
+                json = reader.ReadToEnd();
+            }
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            serializer.MaxJsonLength = 8 * 1024 * 1024;
+            ArrayList list = serializer.DeserializeObject(json) as ArrayList;
+            if (list == null) return null;
+            foreach (object item in list)
+            {
+                Dictionary<string, object> candidate = item as Dictionary<string, object>;
+                if (candidate == null) continue;
+                object draftObj, prereleaseObj;
+                if (candidate.TryGetValue("draft", out draftObj) && draftObj is bool && (bool)draftObj) continue;
+                if (candidate.TryGetValue("prerelease", out prereleaseObj) && prereleaseObj is bool && (bool)prereleaseObj) continue;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(
+                        Convert.ToString(candidate["tag_name"]),
+                        "^v?(\\d+\\.\\d+\\.\\d+)(?:$|-)",
+                        System.Text.RegularExpressions.RegexOptions.CultureInvariant)) continue;
+                return serializer.Serialize(candidate);
+            }
+            return null;
+        }
+
         // アップデート確認
         private void CheckForUpdates()
         {
             try
             {
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
-                req.UserAgent = "CraftMateSetup";
-                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-                using (StreamReader reader = new StreamReader(res.GetResponseStream()))
+                string json = FetchLatestBlockWhizReleaseJson();
+                if (json != null)
                 {
-                    string json = reader.ReadToEnd();
                     _latestReleaseJson = json;
                     // 簡易パース（tag_name を探す）
                     int idx = json.IndexOf("\"tag_name\":\"");
@@ -641,14 +679,7 @@ namespace CraftMateSetup
             {
                 try
                 {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
-                    req.UserAgent = "CraftMateSetup";
-                    req.Timeout = 30000;
-                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-                    using (StreamReader reader = new StreamReader(res.GetResponseStream()))
-                    {
-                        json = reader.ReadToEnd();
-                    }
+                    json = FetchLatestBlockWhizReleaseJson();
                 }
                 catch { return null; }
             }
@@ -826,8 +857,8 @@ namespace CraftMateSetup
                     Invoke(new Action(delegate {
                         _lblStatus.Text = _lang == "ja" ? "エラー" : "Error";
                         _txtLog.AppendText(">>> " + (_lang == "ja"
-                            ? "このリリースには自動インストール用パッケージがありません。https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest から手動でインストールしてください。"
-                            : "This release has no automatic install package. Please install manually from https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest") + "\r\n");
+                            ? "このリリースには自動インストール用パッケージがありません。https://github.com/kurageno8156-lgtm/blockwhiz/releases から手動でインストールしてください。"
+                            : "This release has no automatic install package. Please install manually from https://github.com/kurageno8156-lgtm/blockwhiz/releases") + "\r\n");
                     }));
                     return;
                 }
