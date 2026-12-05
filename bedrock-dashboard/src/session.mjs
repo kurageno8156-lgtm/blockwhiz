@@ -18,6 +18,7 @@ export class SessionStore {
   }
 
   _load() {
+    let hasLegacy = false;
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistFile, 'utf8'));
       for (const [sid, s] of Object.entries(raw.sessions || {})) {
@@ -30,10 +31,15 @@ export class SessionStore {
           } else {
             // 旧形式: enc は tokens のみ、claims は平文フィールド（既存データを保持）
             this.sessions.set(sid, { ...s, tokens: dec, enc: undefined });
+            hasLegacy = true;
           }
         } catch (_) { /* 復号失敗は破棄 */ }
       }
     } catch (_) { /* first run */ }
+    // 旧形式が1件でもあれば、メモリ上の全セッションを新形式で原子的に書き戻す。
+    // _save は tmp+rename のため、クラッシュしても旧ファイルは rename 完了まで無傷。
+    // 書き込み失敗時は旧ファイルがそのまま残り、次回起動で再試行される。
+    if (hasLegacy) this._save();
   }
 
   _save() {

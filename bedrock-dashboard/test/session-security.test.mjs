@@ -126,38 +126,50 @@ test('tokens.key はアトミックに生成され権限が制限される', asy
   }
 });
 
-test('旧形式 sessions.enc.json（claims平文+tokens暗号化）を読める（移行互換）', async (t) => {
+test('旧形式 sessions.enc.json は読み込み時に新形式へ原子的に移行される', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdash-mig-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const tokenStore = createSafeStorageTokenStore(null, dataDir);
-  // 旧形式: enc は tokens のみ、claims は平文フィールド
-  const sid = 'legacy-session-id';
+  const persistFile = path.join(dataDir, 'sessions.enc.json');
   const now = Date.now();
-  const enc = JSON.stringify(tokenStore.encrypt(JSON.stringify({ access_token: 'old-at', refresh_token: 'old-rt' })));
-  fs.writeFileSync(path.join(dataDir, 'sessions.enc.json'), JSON.stringify({
+  const mkLegacy = (sid, sub, name, at, rt) => ({
+    sid,
+    claims: { sub, name, email: `${sub}@example.com`, preferred_username: sub },
+    tokens: undefined, createdAt: now, expiresAt: now + 3600e3,
+    enc: JSON.stringify(tokenStore.encrypt(JSON.stringify({ access_token: at, refresh_token: rt, expires_in: 3600 }))),
+  });
+  // 旧形式2件 + 新形式1件の混在ファイルを用意
+  const { SessionStore } = await import('../src/session.mjs');
+  const seed = new SessionStore({ tokenStore, persistFile: path.join(dataDir, 'seed.enc.json') });
+  seed.createSession({ sub: 'newfmt-user' }, { access_token: 'new-at' });
+  const newFmtRaw = JSON.parse(fs.readFileSync(path.join(dataDir, 'seed.enc.json'), 'utf8')).sessions;
+  const newFmtEntry = Object.values(newFmtRaw)[0];
+  fs.writeFileSync(persistFile, JSON.stringify({
     sessions: {
-      [sid]: { sid, claims: { sub: 'legacy-user', name: 'Legacy' }, tokens: undefined, createdAt: now, expiresAt: now + 3600e3, enc },
+      'legacy-1': mkLegacy('legacy-1', 'legacy-user', 'Legacy One', 'old-at-1', 'old-rt-1'),
+      'legacy-2': mkLegacy('legacy-2', 'legacy-user2', 'Legacy Two', 'old-at-2', 'old-rt-2'),
+      [newFmtEntry.sid]: newFmtEntry,
     },
   }), { mode: 0o600 });
-  const app = await createApp({ dataDir, tokenStore, appVersion: 't' });
-  const { port } = await app.listen(0, '127.0.0.1');
-  const base = `http://127.0.0.1:${port}`;
-  t.after(async () => { await app.close(); });
-  const me = await fetch(`${base}/api/me`, { headers: { cookie: `bd_session=${sid}` } });
-  assert.equal(me.status, 200);
-  const j = await me.json();
-  assert.equal(j.user.sub, 'legacy-user');
-  // 新規保存は新形式: claims も暗号化され平文で残らない
-  const { SessionStore } = await import('../src/session.mjs');
-  const ss = new SessionStore({ tokenStore, persistFile: path.join(dataDir, 'sessions2.enc.json') });
-  ss.createSession({ sub: 'new-user', name: 'New' }, { access_token: 'at', refresh_token: 'rt' });
-  const raw2 = fs.readFileSync(path.join(dataDir, 'sessions2.enc.json'), 'utf8');
-  assert.ok(!raw2.includes('new-user'), 'claims leaked in new format');
-  assert.ok(!raw2.includes('rt'), 'tokens leaked in new format');
-  // 読み戻せる
-  const ss2 = new SessionStore({ tokenStore, persistFile: path.join(dataDir, 'sessions2.enc.json') });
-  const sids = [...ss2.sessions.keys()];
-  assert.equal(ss2.sessions.get(sids[0]).claims.sub, 'new-user');
+
+  // 読み込み → 旧形式を検出して新形式へ原子的に書き戻す
+  const ss = new SessionStore({ tokenStore, persistFile });
+  assert.equal(ss.sessions.size, 3, 'all sessions preserved');
+  // 移行後のファイルに平文の機密情報が残らない
+  const migrated = fs.readFileSync(persistFile, 'utf8');
+  for (const leak of ['legacy-user', 'Legacy One', 'legacy-user2', 'Legacy Two', 'old-at-1', 'old-rt-1', 'old-at-2', 'old-rt-2', 'newfmt-user', 'new-at']) {
+    assert.ok(!migrated.includes(leak), `plaintext leaked after migration: ${leak}`);
+  }
+  // tmp ファイルが残っていない（アトミック完了）
+  assert.deepEqual(fs.readdirSync(dataDir).filter((f) => f.includes('sessions.enc.json.tmp')), []);
+  // セッションは有効なまま（sid で取得可能・claims/tokens 復元済み）
+  const s1 = ss.sessions.get('legacy-1');
+  assert.equal(s1.claims.sub, 'legacy-user');
+  assert.equal(s1.tokens.access_token, 'old-at-1');
+  // 再読み込みしても新形式として読める
+  const ss2 = new SessionStore({ tokenStore, persistFile });
+  assert.equal(ss2.sessions.get('legacy-1').claims.name, 'Legacy One');
+  assert.equal(ss2.sessions.get('legacy-2').tokens.refresh_token, 'old-rt-2');
 });
 
 test('鍵欠損時は新鍵が生成され既存暗号文は復号不可（安全側）', async (t) => {
