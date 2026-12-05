@@ -182,16 +182,11 @@ $setupText = ([regex]::new('(private const string CurrentVersion\s*=\s*")[^"]+("
     ('${1}' + $Version + '${2}'),
     1
 )
-$setupText = ([regex]::new('(private const string DownloadUrl\s*=\s*"https://github\.com/[^/]+/[^/]+/releases/download/v)[^/]+(/app_payload\.zip";)')).Replace(
-    $setupText,
-    ('${1}' + $Version + '${2}'),
-    1
-)
+# Setup.cs のダウンロード先は最新リリースのアセットから実行時に解決するため
+# URL の書き換えは不要（app_payload.zip 固定参照は廃止済み）。
+# CurrentVersion のみ更新する。
 if ($setupText -notmatch ('CurrentVersion\s*=\s*"' + [regex]::Escape($Version) + '"')) {
     throw 'Could not update Setup.cs CurrentVersion.'
-}
-if ($setupText -notmatch ('releases/download/v' + [regex]::Escape($Version) + '/app_payload\.zip')) {
-    throw 'Could not update Setup.cs payload download URL.'
 }
 
 [System.IO.File]::WriteAllText($packagePath, $packageText, $utf8NoBom)
