@@ -48,7 +48,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Uninstaller compilation failed.' }
 $setupSourcePath = Join-Path $PSScriptRoot 'Setup.cs'
 $setupContent = [System.IO.File]::ReadAllText($setupSourcePath)
 $setupContent = [regex]::Replace($setupContent, 'private const string CurrentVersion = "[^"]*";', "private const string CurrentVersion = `"$version`";")
-$setupContent = [regex]::Replace($setupContent, 'private const string DownloadUrl = "[^"]*";', "private const string DownloadUrl = `"https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v$version/app_payload.zip`";")
+# ダウンロード URL は Setup.cs 内で最新リリースのアセットから実行時に解決するため、
+# ここではバージョン定数のみ更新する（app_payload.zip 固定参照は廃止済み）。
 [System.IO.File]::WriteAllText($setupSourcePath, $setupContent)
 
 & $compiler /nologo /target:winexe "/out:$setupPath" "/win32icon:$iconPath" "/win32manifest:$manifestPath" "/resource:$iconPath,CraftMate.app.ico" "/resource:$uninstallPath,CraftMate.Uninstall.exe" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll (Join-Path $PSScriptRoot 'Setup.cs')

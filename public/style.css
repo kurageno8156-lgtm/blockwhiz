@@ -1309,3 +1309,124 @@ html.bw-anim-off *::after {
   animation: barSheen 1.8s ease-in-out infinite;
   pointer-events: none;
 }
+
+/* 音声メッセージ モーダル */
+.voice-modal {
+  position: fixed; inset: 0; z-index: 1700; display: grid; place-items: center;
+  padding: 20px; background: rgba(2, 6, 23, .72); backdrop-filter: blur(4px);
+}
+.voice-modal[hidden] { display: none; }
+.voice-panel {
+  width: min(420px, 100%); padding: 18px 20px;
+  background: var(--bg-card, #172235); border: 1px solid var(--border-color, #475569);
+  border-radius: 14px; box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.voice-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.voice-head span { font-weight: 700; font-size: 15px; color: var(--text-main, #e5e7eb); user-select: none; }
+.voice-close {
+  border: 1px solid var(--border-color, #475569); background: var(--bg-card, #1e293b);
+  color: var(--text-main, #e5e7eb); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 14px;
+}
+.voice-close:hover { border-color: #10b981; }
+.voice-perm { margin: 0; font-size: 12px; }
+.voice-hint { margin: 0; font-size: 12px; }
+.voice-state { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.voice-rec-row { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #fca5a5; }
+.voice-rec-label { font-weight: 600; }
+.voice-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.voice-actions button {
+  border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+  background: rgba(255,255,255,.12); color: #e5e7eb;
+}
+.voice-actions button.primary { background: #10b981; color: #fff; font-weight: 600; }
+.voice-actions button.primary:hover { background: #0ea371; }
+.voice-actions button.danger-text { color: #f87171; }
+.voice-actions button:disabled { opacity: .5; cursor: default; }
+#voice-preview { width: 100%; height: 40px; }
+.voice-meta { font-family: var(--font-mono, monospace); font-size: 12px; color: #94a3b8; word-break: break-all; }
+.voice-msg { margin: 0; font-size: 12px; min-height: 1em; }
+
+/* 送信状態インジケータ */
+.send-status {
+  padding: 6px 10px; font-size: 12px; border-radius: 8px; margin: 0 8px;
+  background: rgba(255,255,255,.08); color: #cbd5e1; border: 1px solid rgba(255,255,255,.12);
+}
+.send-status.ok { color: #6ee7b7; border-color: rgba(16,185,129,.4); }
+.send-status.err { color: #fca5a5; border-color: rgba(239,68,68,.4); }
+.send-status.busy { color: #93c5fd; border-color: rgba(59,130,246,.4); }
+
+/* ============================================================
+   Minecraft 風ブロック質感（v1.9.1 候補）
+   - ボタン/パネルを「積み木」のような立体感に
+   - 見出しに角ばった影付きの刻印風タイポグラフィ
+   - 既存の配色変数・モーション設定・レスポンシブに追従
+   ============================================================ */
+
+/* パネル/カード: 上辺に「草ブロック」風の色帯と内側ハイライト */
+.panel, .header, .voice-panel, .settings-dialog, .attachment-chip {
+  box-shadow:
+    0 6px 0 rgba(0, 0, 0, .28),
+    inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+.panel { position: relative; }
+.panel::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #3f9d4e 0%, #3f9d4e 55%, #38bdf8 55%, #38bdf8 100%);
+  opacity: .8;
+  pointer-events: none;
+}
+.header { border-radius: 10px; }
+.voice-panel, .settings-dialog { border-radius: 10px; }
+
+/* 見出し: 角ばった影付きの刻印風（ピクセルフォント同梱はせずCSSで表現） */
+.logo h1, .panel h2, .voice-head span, .settings-dialog h2, .settings-dialog h3 {
+  letter-spacing: .04em;
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, .35);
+}
+.panel h2 { border-bottom: 2px solid var(--border-color); }
+
+/* ボタン: 上面ハイライト・下面の段差・押すと沈むブロック感 */
+.btn-primary, .btn-secondary, .btn-send, .quick-btn, .icon-button,
+.btn-new-room, .btn-attach, .btn-mic, .inventory-view-all,
+.btn-settings, .voice-actions button, .voice-close {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, .14),
+    inset 0 -3px 0 rgba(0, 0, 0, .3),
+    0 3px 0 rgba(0, 0, 0, .3);
+  user-select: none; /* ボタンラベルは装飾的なので選択不可（本文・ログ・入力は選択可） */
+}
+.btn-primary, .btn-send {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, .25),
+    inset 0 -3px 0 rgba(0, 0, 0, .38),
+    0 3px 0 rgba(0, 0, 0, .38);
+}
+.btn-primary:active, .btn-secondary:active, .btn-send:active,
+.quick-btn:active, .icon-button:active, .btn-new-room:active,
+.btn-attach:active, .btn-mic:active, .inventory-view-all:active,
+.btn-settings:active, .voice-actions button:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .1),
+    inset 0 -1px 0 rgba(0, 0, 0, .25),
+    0 1px 0 rgba(0, 0, 0, .3);
+}
+.quick-btn { border-radius: 8px; }
+.btn-primary, .btn-send { border-radius: 8px; }
+
+/* 入力欄: ブロック内側のくぼみ風 */
+input[type="text"], input[type="password"], input[type="search"], textarea, select {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .28);
+}
+input:focus, textarea:focus, select:focus {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .28), 0 0 0 3px rgba(56, 189, 248, .18);
+}
+
+/* ログ/チャット表示: 端末画面のような内側影 */
+.log-view, .chat-messages, .log-container {
+  box-shadow: inset 0 3px 12px rgba(0, 0, 0, .35);
+}

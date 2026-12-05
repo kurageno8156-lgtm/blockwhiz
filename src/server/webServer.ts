@@ -641,7 +641,7 @@ export class WebServer {
       try {
         const packagePath = path.resolve(__dirname, '../../package.json');
         const packageInfo = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
-        res.json({ version: String(packageInfo.version || '0.0.0'), platform: process.platform, arch: process.arch });
+        res.json({ app: 'blockwhiz', version: String(packageInfo.version || '0.0.0'), platform: process.platform, arch: process.arch });
       } catch {
         res.status(500).json({ error: 'Could not read the application version.' });
       }
@@ -789,14 +789,18 @@ export class WebServer {
     this.app.post('/api/launch-screen-viewer', (req, res) => {
       if (!this.isLocalUpdateRequest(req, true)) return res.status(403).json({ error: 'The screen viewer can be launched only from the authenticated local dashboard.' });
 
+      const localPrograms = process.env.LOCALAPPDATA || '';
       const candidates = [
         path.join(this.installationPath(), 'CraftMate_ScreenViewer.exe'),
-        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CraftMate', 'CraftMate_ScreenViewer.exe'),
+        path.join(localPrograms, 'Programs', 'BlockWhiz', 'resources', 'payload', 'CraftMate_ScreenViewer.exe'),
+        path.join(localPrograms, 'Programs', 'BlockWhiz', 'CraftMate_ScreenViewer.exe'),
+        path.join(localPrograms, 'Programs', 'CraftMate', 'CraftMate_ScreenViewer.exe'),
       ].filter(Boolean);
       const viewerPath = candidates.find(candidate => fs.existsSync(candidate));
       if (!viewerPath) {
+        // インストール/ペイロードが破損している可能性を示唆する分かりやすいエラー
         return res.status(404).json({
-          error: 'CraftMate_ScreenViewer.exe was not found. Reinstall or update BlockWhiz to add the screen viewer.',
+          error: 'CraftMate_ScreenViewer.exe was not found. The screen viewer is missing from this installation. Reinstall or update BlockWhiz to restore it.',
           searched: candidates,
         });
       }

@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -361,6 +363,7 @@ namespace CraftMateSetup
     public class InstallerForm : Form
     {
         private string _lang;
+        private string _latestReleaseJson;
         private Label _lblTitle, _lblPath, _lblStatus, _lblUpdate, _lblRecommendation;
         private TextBox _txtPath, _txtLog;
         private Button _btnBrowse, _btnInstall;
@@ -370,7 +373,8 @@ namespace CraftMateSetup
 
         private const string CurrentVersion = "1.6.3";
         private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases/latest";
-        private const string DownloadUrl = "https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.6.3/app_payload.zip";
+        // ダウンロード URL は固定しない。リリース構成が変わっても
+        // 最新リリースのアセットから実行時に解決する（app_payload.zip 廃止済み）。
 
         public InstallerForm(string lang)
         {
@@ -527,6 +531,7 @@ namespace CraftMateSetup
                 using (StreamReader reader = new StreamReader(res.GetResponseStream()))
                 {
                     string json = reader.ReadToEnd();
+                    _latestReleaseJson = json;
                     // 簡易パース（tag_name を探す）
                     int idx = json.IndexOf("\"tag_name\":\"");
                     if (idx >= 0)
@@ -562,6 +567,230 @@ namespace CraftMateSetup
             ThreadPool.QueueUserWorkItem(delegate { DoInstall(); });
         }
 
+        /// <summary>
+        /// GitHub API のアセット digest（"sha256:&lt;hex&gt;"）を検証して hex 部分を返す。
+        /// </summary>
+        private static string ParseSha256Digest(string digest)
+        {
+            if (string.IsNullOrEmpty(digest)) return null;
+            const string prefix = "sha256:";
+            if (!digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+            string hex = digest.Substring(prefix.Length);
+            if (hex.Length != 64) return null;
+            foreach (char c in hex)
+                if (!Uri.IsHexDigit(c)) return null;
+            return hex.ToLowerInvariant();
+        }
+
+        private static string ComputeSha256Hex(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>
+        /// ダウンロード済みファイルの SHA-256 を GitHub API の digest と照合する。
+        /// 不一致の場合はファイルを削除して例外を投げる。
+        /// </summary>
+        private static void VerifySha256(string path, string expectedHex)
+        {
+            string actual = ComputeSha256Hex(path);
+            if (!string.Equals(actual, expectedHex, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(path); } catch { }
+                throw new InvalidDataException("ダウンロードしたファイルの SHA-256 が GitHub の digest と一致しません。破損または改ざんの可能性があるため中止しました。");
+            }
+        }
+
+        /// <summary>
+        /// ダウンロードの最終 URL（リダイレクト先）を検証する。
+        /// github.com のリリース配信および *.githubusercontent.com のみ許可する。
+        /// </summary>
+        private static void ValidateDownloadResponse(System.Net.HttpWebResponse response)
+        {
+            Uri uri = response.ResponseUri;
+            if (uri == null || uri.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidDataException("ダウンロード先が不正です。");
+            string host = uri.Host;
+            if (!string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) &&
+                !host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("ダウンロード先が信頼できるホストではありません: " + host);
+        }
+
+        /// <summary>
+        /// 最新リリース JSON からアセットのダウンロード URL を解決する。
+        /// exactName が指定された場合は完全一致、suffixMatch が指定された場合は
+        /// 「BlockWhiz-Setup-」で始まり suffixMatch で終わる名前に一致させる。
+        /// 返り値は https://github.com/.../releases/download/... の URL。
+        /// sha256 にはアセットの digest（"sha256:<hex>"）から取り出した hex が入る。
+        /// digest の無いアセットは照合できないため候補から除外する。
+        /// 見つからない場合は null。
+        /// </summary>
+        private string ResolveLatestAssetUrl(string exactName, string suffixMatch, out string sha256)
+        {
+            sha256 = null;
+            string json = _latestReleaseJson;
+            if (string.IsNullOrEmpty(json))
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
+                    req.UserAgent = "CraftMateSetup";
+                    req.Timeout = 30000;
+                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader reader = new StreamReader(res.GetResponseStream()))
+                    {
+                        json = reader.ReadToEnd();
+                    }
+                }
+                catch { return null; }
+            }
+            if (string.IsNullOrEmpty(json)) return null;
+
+            const string nameMarker = "\"name\":\"";
+            const string urlMarker = "\"browser_download_url\":\"";
+            const string digestMarker = "\"digest\":\"";
+            int pos = 0;
+            while (true)
+            {
+                int nameIdx = json.IndexOf(nameMarker, pos, StringComparison.Ordinal);
+                if (nameIdx < 0) return null;
+                int nameStart = nameIdx + nameMarker.Length;
+                int nameEnd = json.IndexOf('"', nameStart);
+                if (nameEnd < 0) return null;
+                string assetName = json.Substring(nameStart, nameEnd - nameStart);
+                int nextName = json.IndexOf(nameMarker, nameEnd, StringComparison.Ordinal);
+                int segmentEnd = nextName < 0 ? json.Length : nextName;
+                int urlIdx = json.IndexOf(urlMarker, nameEnd, StringComparison.Ordinal);
+                if (urlIdx >= 0 && urlIdx < segmentEnd)
+                {
+                    bool match = exactName != null
+                        ? string.Equals(assetName, exactName, StringComparison.OrdinalIgnoreCase)
+                        : assetName.StartsWith("BlockWhiz-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                          assetName.EndsWith(suffixMatch, StringComparison.OrdinalIgnoreCase);
+                    if (match)
+                    {
+                        int urlStart = urlIdx + urlMarker.Length;
+                        int urlEnd = json.IndexOf('"', urlStart);
+                        if (urlEnd < 0) return null;
+                        string url = json.Substring(urlStart, urlEnd - urlStart);
+                        if (url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
+                            url.IndexOf("/releases/download/", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            // digest は browser_download_url より後に出ることが多いが、
+                            // フィールド順に依存しないようアセット区間全体から探す。
+                            string candidate = null;
+                            int digestIdx = json.IndexOf(digestMarker, nameEnd, StringComparison.Ordinal);
+                            if (digestIdx >= 0 && digestIdx < segmentEnd)
+                            {
+                                int digestStart = digestIdx + digestMarker.Length;
+                                int digestEnd = json.IndexOf('"', digestStart);
+                                if (digestEnd > digestStart && digestEnd <= segmentEnd)
+                                    candidate = ParseSha256Digest(json.Substring(digestStart, digestEnd - digestStart));
+                            }
+                            if (candidate != null)
+                            {
+                                sha256 = candidate;
+                                return url;
+                            }
+                            // digest が無いアセットは照合できないため次の候補を探す
+                        }
+                    }
+                }
+                pos = nameEnd;
+            }
+        }
+
+        /// <summary>
+        /// 現行リリースには app_payload.zip が存在しないため、
+        /// 公式 NSIS インストーラー（BlockWhiz-Setup-*-win-x64.exe）を
+        /// ダウンロードして起動し、新バージョンのインストールをユーザーに委ねる。
+        /// </summary>
+        private void HandoffToOfficialInstaller(string installerUrl, string installerSha256)
+        {
+            string installerPath = Path.Combine(Path.GetTempPath(),
+                "BlockWhiz-Setup-" + Guid.NewGuid().ToString("N") + ".exe");
+            Invoke(new Action(delegate { _txtLog.AppendText(UITexts.Get(_lang, "Downloading") + " (installer)\r\n"); }));
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(installerUrl);
+            req.UserAgent = "CraftMateSetup";
+            req.Timeout = 600000;
+            req.ReadWriteTimeout = 120000;
+            using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+            {
+            ValidateDownloadResponse(res);
+            using (Stream s = res.GetResponseStream())
+            using (FileStream fs = new FileStream(installerPath, FileMode.Create, FileAccess.Write))
+            {
+                byte[] buf = new byte[65536];
+                int len;
+                long total = res.ContentLength;
+                long received = 0;
+                int lastPct = -1;
+                while ((len = s.Read(buf, 0, buf.Length)) > 0)
+                {
+                    fs.Write(buf, 0, len);
+                    received += len;
+                    if (total > 0)
+                    {
+                        int pct = (int)(received * 100 / total);
+                        if (pct >= lastPct + 5)
+                        {
+                            lastPct = pct;
+                            Invoke(new Action(delegate {
+                                _progressBar.Value = Math.Min(99, pct);
+                                _txtLog.AppendText("  " + pct + "%\r\n");
+                            }));
+                        }
+                    }
+                }
+            }
+            }
+            // GitHub API の digest と SHA-256 を照合してから実行する
+            VerifySha256(installerPath, installerSha256);
+            // PE 実行ファイル（MZ シグネチャ）であることを検証
+            using (FileStream fs = File.OpenRead(installerPath))
+            {
+                int b0 = fs.ReadByte(), b1 = fs.ReadByte();
+                if (b0 != 'M' || b1 != 'Z')
+                {
+                    try { File.Delete(installerPath); } catch { }
+                    throw new InvalidDataException("ダウンロードしたインストーラーが不正です。");
+                }
+            }
+            Invoke(new Action(delegate {
+                _lblStatus.Text = _lang == "ja" ? "インストーラーを起動しています..." : "Launching installer...";
+                _progressBar.Value = 100;
+                _txtLog.AppendText(">>> " + (_lang == "ja"
+                    ? "新しいバージョンのインストーラーを起動します。"
+                    : "Launching the new version installer.") + "\r\n");
+            }));
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installerPath)
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("インストーラーを起動できませんでした: " + ex.Message +
+                    " (" + installerPath + ")");
+            }
+            Invoke(new Action(delegate {
+                _lblStatus.Text = _lang == "ja" ? "インストール完了" : "Installation Complete";
+                _txtLog.AppendText(">>> " + (_lang == "ja"
+                    ? "新しいバージョンのインストーラーが起動しました。インストール完了後に BlockWhiz を起動してください。このウィンドウは閉じて構いません。"
+                    : "The new version installer has been launched. Start BlockWhiz after installation completes. You can close this window.") + "\r\n");
+            }));
+        }
+
         private void DoInstall()
         {
             try
@@ -577,13 +806,41 @@ namespace CraftMateSetup
                     ? installRoot
                     : Path.Combine(installRoot, "CraftMate");
                 Directory.CreateDirectory(target);
+
+                // 最新リリースのアセットからダウンロード対象を解決する。
+                // 1) app_payload.zip … 旧レイアウト向け ZIP（旧リリースのみ存在）
+                // 2) BlockWhiz-Setup-*-win-x64.exe … 現行リリースの公式インストーラー
+                //    （ダウンロードして起動し、新バージョンのインストールを委ねる）
+                // どちらも無い場合は分かりやすいエラーで手動更新へ誘導する。
+                string payloadSha256;
+                string payloadUrl = ResolveLatestAssetUrl("app_payload.zip", null, out payloadSha256);
+                if (payloadUrl == null)
+                {
+                    string installerSha256;
+                    string installerUrl = ResolveLatestAssetUrl(null, "-win-x64.exe", out installerSha256);
+                    if (installerUrl != null)
+                    {
+                        HandoffToOfficialInstaller(installerUrl, installerSha256);
+                        return;
+                    }
+                    Invoke(new Action(delegate {
+                        _lblStatus.Text = _lang == "ja" ? "エラー" : "Error";
+                        _txtLog.AppendText(">>> " + (_lang == "ja"
+                            ? "このリリースには自動インストール用パッケージがありません。https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest から手動でインストールしてください。"
+                            : "This release has no automatic install package. Please install manually from https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest") + "\r\n");
+                    }));
+                    return;
+                }
+
                 string tempZip = Path.GetTempFileName();
 
                 Invoke(new Action(delegate { _txtLog.AppendText(UITexts.Get(_lang, "Downloading") + "\r\n"); }));
 
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(DownloadUrl);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(payloadUrl);
                 req.UserAgent = "CraftMateSetup";
                 using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                {
+                ValidateDownloadResponse(res);
                 using (Stream s = res.GetResponseStream())
                 using (FileStream fs = new FileStream(tempZip, FileMode.Create, FileAccess.Write))
                 {
@@ -591,6 +848,9 @@ namespace CraftMateSetup
                     int len;
                     while ((len = s.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, len);
                 }
+                }
+                // GitHub API の digest と SHA-256 を照合してから展開する
+                VerifySha256(tempZip, payloadSha256);
 
                 Invoke(new Action(delegate { _txtLog.AppendText(UITexts.Get(_lang, "Extracting") + "\r\n"); }));
 

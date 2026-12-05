@@ -624,6 +624,14 @@ function registerInstallerIpc() {
     }
     return result;
   });
+  // 起動失敗/タイムアウト画面の「再試行」ボタンから呼ばれる。
+  ipcMain.handle('craftmate:boot-retry', () => {
+    if (!bootRunning) {
+      diagLog('boot retry requested');
+      void boot();
+    }
+    return { ok: true };
+  });
 }
 
 function showInstaller() {
@@ -760,25 +768,59 @@ function tcpProbe(timeoutMs) {
   });
 }
 
+// /api/version の応答が本当に BlockWhiz/CraftMate かを確認する。
+// 単なる「HTTP <500」だとポート3000を使う別アプリを誤認するため、
+// version/platform/arch（新しい版は app マーカー）を必須とする。
+function isOurDashboard(json) {
+  if (!json || typeof json !== 'object') return false;
+  if (json.app === 'blockwhiz' || json.app === 'craftmate') return true;
+  return typeof json.version === 'string' && /^[0-9]/.test(json.version)
+    && typeof json.platform === 'string' && typeof json.arch === 'string';
+}
+
+async function fetchDashboardVersion() {
+  try {
+    const res = await fetch(`${DASHBOARD_URL}/api/version`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return { http: res.status, json: null };
+    const json = await res.json().catch(() => null);
+    return { http: res.status, json };
+  } catch (_) {
+    return { http: 0, json: null };
+  }
+}
+
+// 'ours'    : 本物の BlockWhiz ダッシュボードが応答
+// 'foreign' : HTTP は応答するが別アプリ（ポート占有）
+// 'unknown' : TCP は開いているが HTTP が応答しない（起動途中/Wedged の可能性）
+// 'down'    : 応答なし
+async function probeDashboardState(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { http, json } = await fetchDashboardVersion();
+    if (json) {
+      if (isOurDashboard(json)) return 'ours';
+      return 'foreign'; // HTTP応答があるのに我々の形式でない = 別アプリ確定
+    }
+    if (http === 0) {
+      // HTTP が取れない。TCP が開いていれば起動途中か wedged の可能性
+      if (await tcpProbe(1200)) {
+        if (Date.now() > deadline) return 'unknown';
+        await new Promise(r => setTimeout(r, 500));
+        continue;
+      }
+      if (Date.now() > deadline) return 'down';
+      await new Promise(r => setTimeout(r, 500));
+      continue;
+    }
+    // HTTP ステータスは返るが JSON でない（別アプリのHTML等）
+    if (http > 0 && http < 500) return 'foreign';
+    if (Date.now() > deadline) return 'down';
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
 function probeDashboard(timeoutMs) {
-  return new Promise((resolve) => {
-    const deadline = Date.now() + timeoutMs;
-    const attempt = () => {
-      const req = http.get(DASHBOARD_URL, { timeout: 2000 }, (res) => {
-        res.resume();
-        resolve(res.statusCode && res.statusCode < 500);
-      });
-      req.on('error', async () => {
-        // HTTPが失敗してもTCPでポートが開いていればサーバーは生きている
-        // (WSL等でHTTP GETだけが詰まるケースへのフォールバック)
-        if (await tcpProbe(1500)) return resolve(true);
-        if (Date.now() > deadline) return resolve(false);
-        setTimeout(attempt, 700);
-      });
-      req.on('timeout', () => { req.destroy(); });
-    };
-    attempt();
-  });
+  return probeDashboardState(timeoutMs).then(s => s === 'ours' || s === 'unknown');
 }
 
 function createWindow() {
@@ -826,17 +868,36 @@ function showInfoScreen(message) {
 
 function showTimeoutScreen() {
   const win = reuseOrCreateWindow();
-  const html = `<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;text-align:center"><h2 style="color:#fbbf24">BlockWhiz</h2><p>サーバーは起動していますが、ダッシュボードへの応答が確認できませんでした。</p><p style="color:#a1a1aa;font-size:13px">ブラウザで <b>http://127.0.0.1:3000</b> を直接開くか、下のボタンで再読み込みしてください。</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 24px;font-size:15px;border:none;border-radius:8px;background:#22c55e;color:#fff;cursor:pointer">再読み込み</button></div></body></html>`;
+  const html = `<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;text-align:center"><h2 style="color:#fbbf24">BlockWhiz</h2><p>サーバーは起動していますが、ダッシュボードへの応答が確認できませんでした。</p><p style="color:#a1a1aa;font-size:13px">ブラウザで <b>http://127.0.0.1:3000</b> を直接開くか、下のボタンで再試行してください。</p><div style="margin-top:16px;display:flex;gap:10px;justify-content:center"><button onclick="window.craftmateBoot&&window.craftmateBoot.retry()" style="padding:10px 24px;font-size:15px;border:none;border-radius:8px;background:#22c55e;color:#fff;cursor:pointer">再試行</button><button onclick="location.reload()" style="padding:10px 24px;font-size:15px;border:none;border-radius:8px;background:#334155;color:#fff;cursor:pointer">再読み込み</button></div></div></body></html>`;
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
 function showError(message) {
   const win = reuseOrCreateWindow();
-  const html = `<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;text-align:center"><h2 style="color:#f87171">BlockWhiz server failed to start</h2><pre style="white-space:pre-wrap;color:#a1a1aa;font-size:12px">${message.replace(/</g, '&lt;')}</pre><p>サーバーログは stderr / CraftMate_server.log を確認してください。</p></div></body></html>`;
+  const html = `<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;text-align:center"><h2 style="color:#f87171">BlockWhiz server failed to start</h2><pre style="white-space:pre-wrap;color:#a1a1aa;font-size:12px">${message.replace(/</g, '&lt;')}</pre><p style="color:#a1a1aa;font-size:13px">サーバーログは stderr / CraftMate_server.log を確認してください。</p><div style="margin-top:16px;display:flex;gap:10px;justify-content:center"><button onclick="window.craftmateBoot&&window.craftmateBoot.retry()" style="padding:10px 24px;font-size:15px;border:none;border-radius:8px;background:#22c55e;color:#fff;cursor:pointer">再試行</button></div></div></body></html>`;
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 }
 
+// ポート3000が別アプリに占有されている場合の画面
+function showPortConflictScreen() {
+  const win = reuseOrCreateWindow();
+  const html = `<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="max-width:520px;text-align:center"><h2 style="color:#fbbf24">BlockWhiz</h2><p>ポート 3000 は別のアプリケーションが使用しています。</p><p style="color:#a1a1aa;font-size:13px">BlockWhiz のダッシュボードではないサーバーが応答しています。ポート3000を使用しているアプリを終了してから、再試行してください。</p><div style="margin-top:16px;display:flex;gap:10px;justify-content:center"><button onclick="window.craftmateBoot&&window.craftmateBoot.retry()" style="padding:10px 24px;font-size:15px;border:none;border-radius:8px;background:#22c55e;color:#fff;cursor:pointer">再試行</button></div></div></body></html>`;
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+}
+
+let bootRunning = false;
+
 async function boot() {
+  if (bootRunning) return;
+  bootRunning = true;
+  try {
+    await bootInner();
+  } finally {
+    bootRunning = false;
+  }
+}
+
+async function bootInner() {
   diagLog('boot() start');
   const payloadDir = resolvePayloadDir();
   payloadDirGlobal = payloadDir;
@@ -849,21 +910,31 @@ async function boot() {
     console.log('[CraftMate] desktop entry:', JSON.stringify(reg));
   }
 
-  // 起動速度改善: ウィンドウ（ローディング画面）を最初に表示し、
-  // その後でポート確認・サーバー起動を行う。ユーザーは即座に
-  // ウィンドウを得られ、サーバー起動はバックグラウンドで進む。
+  // 起動速度改善: ウィンドウを最初に表示するが、最初は「確認中」の
+  // ニュートラル表示。「Starting server…」は実際にサーバー起動が
+  // 必要になった時点でのみ表示する。
   const win = createWindow();
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-    '<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>BlockWhiz</h2><p>Starting server…</p></div></body></html>'));
+    '<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>BlockWhiz</h2><p>サーバーの状態を確認しています…</p></div></body></html>'));
 
-  // If something already serves the dashboard (e.g. previous instance), reuse it.
-  const alreadyUp = await probeDashboard(1500);
-  diagLog(`probeDashboard(pre-start) => ${alreadyUp}`);
-  if (alreadyUp) {
-    console.log('[CraftMate] dashboard already reachable, attaching window only');
+  // 既に本物のダッシュボードが動いていれば起動処理は一切行わない。
+  // 別アプリがポート3000を占有している場合は誤認せず専用画面を出す。
+  const pre = await probeDashboardState(1500);
+  diagLog(`probeDashboardState(pre-start) => ${pre}`);
+  if (pre === 'ours' || pre === 'unknown') {
+    console.log(`[CraftMate] dashboard already reachable (${pre}), attaching window only`);
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(DASHBOARD_URL);
     return;
   }
+  if (pre === 'foreign') {
+    diagLog('port 3000 is held by a non-BlockWhiz process');
+    showPortConflictScreen();
+    return;
+  }
+
+  // ここから実際にサーバー起動が必要 → 「Starting server…」を表示
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
+    '<!doctype html><html><body style="background:#0b0f14;color:#e4e4e7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>BlockWhiz</h2><p>Starting server…</p></div></body></html>'));
 
   // ポート3000を掴む古い CraftMate サーバーが残っていれば掃除してから起動
   await sweepPort3000();
@@ -872,11 +943,18 @@ async function boot() {
 
   const deadline = Date.now() + SERVER_READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    if (await probeDashboard(1500)) {
+    const st = await probeDashboardState(1500);
+    if (st === 'ours') {
       diagLog('dashboard ready');
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.loadURL(DASHBOARD_URL);
       }
+      return;
+    }
+    if (st === 'foreign') {
+      // 起動中に別プロセスがポートを奪った（通常は起きない）
+      diagLog('port 3000 taken by foreign process during startup');
+      showPortConflictScreen();
       return;
     }
     if (!serverProc && !retryingWithSqlJs) { diagLog('server died during startup wait'); break; } // server died
@@ -901,7 +979,8 @@ async function boot() {
         'ポータブル版 craftmate-linux-*.tar.gz をお試しください。');
     } else {
       showError('The server process exited before the dashboard became ready.\n' +
-        'code=' + (lastServerExit && lastServerExit.code) + ' signal=' + sig);
+        'code=' + (lastServerExit && lastServerExit.code) + ' signal=' + sig +
+        '\n\n再試行ボタン、またはアプリの再起動をお試しください。');
     }
   } else {
     showTimeoutScreen();

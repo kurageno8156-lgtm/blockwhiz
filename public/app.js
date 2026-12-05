@@ -1159,7 +1159,6 @@ const fileInput = document.getElementById('file-input');
 const btnAttach = document.getElementById('btn-attach');
 const btnMic = document.getElementById('btn-mic');
 const attachmentBar = document.getElementById('attachment-bar');
-const recordingBar = document.getElementById('recording-bar');
 const recTimerEl = document.getElementById('rec-timer');
 let pendingAttachments = []; // {file, previewUrl}
 const MAX_ATTACHMENTS = 4;
@@ -1267,24 +1266,74 @@ async function uploadAttachment(file) {
 }
 
 // ---------- 音声録音 ----------
+// 録音はモーダル内の「録音開始」を押したときだけ開始する。
+// 停止後はプレビュー・ファイル情報を確認してから「音声を添付」「文字起こし」「破棄」を選べる。
+const voiceModal = document.getElementById('voice-modal');
+const voicePermEl = document.getElementById('voice-perm');
+const voiceIdleEl = document.getElementById('voice-idle');
+const voiceRecEl = document.getElementById('voice-recording');
+const voiceReviewEl = document.getElementById('voice-review');
+const voicePreview = document.getElementById('voice-preview');
+const voiceMetaEl = document.getElementById('voice-meta');
+const voiceMsgEl = document.getElementById('voice-msg');
+const btnVoiceStart = document.getElementById('btn-voice-start');
+const btnVoiceClose = document.getElementById('btn-voice-close');
+const btnVoiceAttach = document.getElementById('btn-voice-attach');
+const btnVoiceTranscribe = document.getElementById('btn-voice-transcribe');
+const btnVoiceDiscard = document.getElementById('btn-voice-discard');
+const btnRecStop = document.getElementById('btn-rec-stop');
+const btnRecCancel = document.getElementById('btn-rec-cancel');
+
 let mediaRecorder = null;
+let mediaStream = null;
 let recordedChunks = [];
 let recTimerInterval = null;
 let recSeconds = 0;
+let recordedBlob = null;
+let recordedUrl = null;
+let recStarting = false;
 const MAX_REC_SECONDS = 120;
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // サーバー側 ATTACHMENT_LIMITS.audio と同じ
 
-function setRecordingUI(active) {
-  if (recordingBar) recordingBar.hidden = !active;
-  if (btnMic) btnMic.classList.toggle('recording', active);
+function voiceSetMsg(text) {
+  if (voiceMsgEl) voiceMsgEl.textContent = text || '';
+}
+
+function setVoiceState(state) {
+  if (voiceIdleEl) voiceIdleEl.hidden = state !== 'idle';
+  if (voiceRecEl) voiceRecEl.hidden = state !== 'recording';
+  if (voiceReviewEl) voiceReviewEl.hidden = state !== 'review';
+}
+
+function formatRecTime(sec) {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+async function refreshMicPermission() {
+  if (!voicePermEl) return;
+  if (!navigator.permissions || !navigator.permissions.query) {
+    voicePermEl.textContent = translate('voicePermUnsupported');
+    return;
+  }
+  try {
+    const status = await navigator.permissions.query({ name: 'microphone' });
+    const map = { granted: 'voicePermGranted', denied: 'voicePermDenied', prompt: 'voicePermPrompt' };
+    voicePermEl.textContent = translate(map[status.state] || 'voicePermPrompt');
+    status.onchange = () => { voicePermEl.textContent = translate(map[status.state] || 'voicePermPrompt'); };
+  } catch (_) {
+    voicePermEl.textContent = translate('voicePermUnsupported');
+  }
 }
 
 function startRecTimer() {
   recSeconds = 0;
+  const recTimerEl = document.getElementById('rec-timer');
   if (recTimerEl) recTimerEl.textContent = '0:00';
   recTimerInterval = setInterval(() => {
     recSeconds++;
-    const m = Math.floor(recSeconds / 60), s = recSeconds % 60;
-    if (recTimerEl) recTimerEl.textContent = m + ':' + String(s).padStart(2, '0');
+    const recTimerEl2 = document.getElementById('rec-timer');
+    if (recTimerEl2) recTimerEl2.textContent = formatRecTime(recSeconds);
     if (recSeconds >= MAX_REC_SECONDS && mediaRecorder && mediaRecorder.state === 'recording') {
       mediaRecorder.stop();
     }
@@ -1294,81 +1343,212 @@ function stopRecTimer() {
   if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
 }
 
+function discardRecording() {
+  recordedChunks = [];
+  if (recordedUrl) { URL.revokeObjectURL(recordedUrl); recordedUrl = null; }
+  recordedBlob = null;
+  if (voicePreview) voicePreview.removeAttribute('src');
+}
+
+function releaseMic() {
+  if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+}
+
+function showReview() {
+  if (!recordedBlob || recordedBlob.size === 0) { setVoiceState('idle'); return; }
+  const ext = (recordedBlob.type || 'audio/webm').includes('ogg') ? 'ogg' : 'webm';
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `voice-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
+  recordedBlob._fileName = name;
+  if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+  recordedUrl = URL.createObjectURL(recordedBlob);
+  if (voicePreview) { voicePreview.src = recordedUrl; voicePreview.load(); }
+  if (voiceMetaEl) {
+    voiceMetaEl.textContent = `${name} — ${formatRecTime(recSeconds)} — ${formatSize(recordedBlob.size)}`;
+  }
+  setVoiceState('review');
+}
+
+function voiceRecordingActive() {
+  return !!(mediaRecorder && mediaRecorder.state === 'recording');
+}
+
 async function startRecording() {
+  if (recStarting || voiceRecordingActive() || mediaStream) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-    uiError('音声録音', new Error(translate('voiceUnsupported') || 'このブラウザは音声録音に対応していません。'));
+    voiceSetMsg(translate('voiceUnsupported'));
     return;
   }
+  recStarting = true;
+  voiceSetMsg('');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recordedChunks = [];
     const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-    mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    mediaRecorder = mime ? new MediaRecorder(mediaStream, { mimeType: mime }) : new MediaRecorder(mediaStream);
     mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
-    mediaRecorder.onstop = async () => {
-      stream.getTracks().forEach(t => t.stop());
+    mediaRecorder.onstop = () => {
+      releaseMic();
       stopRecTimer();
-      setRecordingUI(false);
-      const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+      recStarting = false;
+      const type = mediaRecorder ? mediaRecorder.mimeType : '';
+      recordedBlob = new Blob(recordedChunks, { type: type || 'audio/webm' });
       mediaRecorder = null;
-      if (blob.size === 0) return;
-      btnMic.disabled = true;
-      try {
-        const res = await fetch('/api/chat/transcribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: blob,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        if (commandInput) {
-          commandInput.value = (commandInput.value ? commandInput.value + ' ' : '') + (data.text || '');
-          commandInput.focus();
-        }
-      } catch (e) {
-        uiError('音声文字起こし', e);
-      } finally {
-        btnMic.disabled = false;
-      }
+      showReview();
+      refreshMicPermission();
     };
     mediaRecorder.start();
-    setRecordingUI(true);
+    setVoiceState('recording');
     startRecTimer();
+    refreshMicPermission();
   } catch (e) {
-    setRecordingUI(false);
+    recStarting = false;
+    setVoiceState('idle');
     stopRecTimer();
+    releaseMic();
     const name = e && e.name;
-    uiError('音声録音', new Error(
+    voiceSetMsg(
       name === 'NotAllowedError' || name === 'PermissionDeniedError'
-        ? (translate('voicePermissionDenied') || 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。')
+        ? translate('voicePermissionDenied')
         : (translate('voiceStartFailed') || '録音を開始できませんでした。') + ' ' + (e && e.message ? e.message : '')
-    ));
+    );
+    refreshMicPermission();
   }
 }
 
-if (btnMic) {
-  btnMic.addEventListener('click', () => {
-    if (mediaRecorder && mediaRecorder.state === 'recording') {
-      mediaRecorder.stop();
-    } else {
-      startRecording();
-    }
-  });
+function openVoiceModal() {
+  if (!voiceModal) return;
+  voiceModal.hidden = false;
+  voiceSetMsg('');
+  refreshMicPermission();
+  if (voiceRecordingActive()) {
+    setVoiceState('recording');
+  } else if (recordedBlob) {
+    showReview();
+  } else {
+    setVoiceState('idle');
+  }
 }
-const btnRecStop = document.getElementById('btn-rec-stop');
-const btnRecCancel = document.getElementById('btn-rec-cancel');
-if (btnRecStop) btnRecStop.addEventListener('click', () => { if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop(); });
-if (btnRecCancel) btnRecCancel.addEventListener('click', () => {
-  if (mediaRecorder) {
+
+function requestCloseVoiceModal() {
+  if (voiceRecordingActive()) {
+    if (!confirm(translate('voiceCancelConfirm'))) return;
     mediaRecorder.onstop = null;
     mediaRecorder.stop();
-    mediaRecorder.stream.getTracks().forEach(t => t.stop());
     mediaRecorder = null;
+    recordedChunks = [];
+    releaseMic();
+    stopRecTimer();
+    recStarting = false;
+    setVoiceState('idle');
+  } else if (recordedBlob) {
+    if (!confirm(translate('voiceCloseConfirm'))) return;
+    discardRecording();
+    setVoiceState('idle');
   }
+  voiceModal.hidden = true;
+}
+
+function recordedToFile() {
+  const type = recordedBlob.type || 'audio/webm';
+  const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm';
+  const name = (recordedBlob._fileName || 'voice').replace(/\.[^.]+$/, '') + '.' + ext;
+  return new File([recordedBlob], name, { type });
+}
+
+if (btnMic) btnMic.addEventListener('click', openVoiceModal);
+if (btnVoiceStart) btnVoiceStart.addEventListener('click', startRecording);
+if (btnRecStop) btnRecStop.addEventListener('click', () => { if (voiceRecordingActive()) mediaRecorder.stop(); });
+if (btnRecCancel) btnRecCancel.addEventListener('click', () => {
+  if (!voiceRecordingActive()) return;
+  if (!confirm(translate('voiceCancelConfirm'))) return;
+  mediaRecorder.onstop = null;
+  mediaRecorder.stop();
+  mediaRecorder = null;
   recordedChunks = [];
+  releaseMic();
   stopRecTimer();
-  setRecordingUI(false);
+  recStarting = false;
+  setVoiceState('idle');
+  voiceSetMsg('');
 });
+if (btnVoiceClose) btnVoiceClose.addEventListener('click', requestCloseVoiceModal);
+if (btnVoiceDiscard) btnVoiceDiscard.addEventListener('click', () => {
+  if (!confirm(translate('voiceDiscardConfirm'))) return;
+  discardRecording();
+  setVoiceState('idle');
+  voiceSetMsg('');
+});
+if (btnVoiceAttach) btnVoiceAttach.addEventListener('click', () => {
+  if (!recordedBlob) return;
+  if (recordedBlob.size > MAX_AUDIO_BYTES) {
+    voiceSetMsg(translate('voiceTooLarge'));
+    return;
+  }
+  if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+    voiceSetMsg(translate('attachTooMany') || 'Maximum 4 attachments.');
+    return;
+  }
+  const file = recordedToFile();
+  pendingAttachments.push({ file, previewUrl: null });
+  renderAttachmentBar();
+  discardRecording();
+  setVoiceState('idle');
+  voiceModal.hidden = true;
+  // 添付バーにチップが出るのが主なフィードバック。送信は通常の送信ボタンで行う。
+  const ss = document.getElementById('send-status');
+  if (ss) {
+    ss.hidden = false;
+    ss.textContent = translate('voiceAttached');
+    ss.className = 'send-status ok';
+    clearTimeout(ss._t);
+    ss._t = setTimeout(() => { ss.hidden = true; }, 5000);
+  }
+});
+if (btnVoiceTranscribe) btnVoiceTranscribe.addEventListener('click', async () => {
+  if (!recordedBlob) return;
+  btnVoiceTranscribe.disabled = true;
+  voiceSetMsg(translate('sendSending') || '…');
+  try {
+    const res = await fetch('/api/chat/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: recordedBlob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (commandInput) {
+      commandInput.value = (commandInput.value ? commandInput.value + ' ' : '') + (data.text || '');
+      commandInput.focus();
+    }
+    discardRecording();
+    setVoiceState('idle');
+    voiceModal.hidden = true;
+  } catch (e) {
+    voiceSetMsg((e && e.message) ? String(e.message) : String(e));
+  } finally {
+    btnVoiceTranscribe.disabled = false;
+  }
+});
+if (voiceModal) {
+  voiceModal.addEventListener('click', (e) => { if (e.target === voiceModal) requestCloseVoiceModal(); });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && voiceModal && !voiceModal.hidden) requestCloseVoiceModal();
+});
+
+// 送信状態の表示（送信中/成功/失敗）。失敗時は添付データを保持する。
+const sendStatusEl = document.getElementById('send-status');
+function setSendStatus(text, cls) {
+  if (!sendStatusEl) return;
+  clearTimeout(sendStatusEl._t);
+  if (!text) { sendStatusEl.hidden = true; sendStatusEl.textContent = ''; return; }
+  sendStatusEl.hidden = false;
+  sendStatusEl.textContent = text;
+  sendStatusEl.className = 'send-status' + (cls ? ' ' + cls : '');
+  if (cls === 'ok') sendStatusEl._t = setTimeout(() => { sendStatusEl.hidden = true; }, 5000);
+}
 
 // フォーム送信
 on(commandForm, 'submit', async (e) => {
@@ -1379,6 +1559,7 @@ on(commandForm, 'submit', async (e) => {
     const hasAttachments = pendingAttachments.length > 0;
     if (!text && !hasAttachments) return;
 
+    setSendStatus(translate('sendSending') || 'Sending…', 'busy');
     let reply = null;
     let sentText = text;
     if (hasAttachments) {
@@ -1408,7 +1589,10 @@ on(commandForm, 'submit', async (e) => {
       socket.emit('sendInstruction', { instruction: text, sender: 'WebDashboard' });
     }
     commandInput.value = '';
+    setSendStatus(translate('sendSent') || 'Sent.', 'ok');
   } catch (err) {
+    // 失敗時: pendingAttachments はクリアしない（録音・添付データを保持）
+    setSendStatus(translate('sendFailed') || 'Send failed — attachments kept.', 'err');
     uiError('指示送信', err);
   }
 });
