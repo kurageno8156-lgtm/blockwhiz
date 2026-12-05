@@ -158,6 +158,14 @@ internal static class ReleasePaginationTests
         string updaterSource = File.ReadAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Updater.cs"));
         Assert(setupSource.Contains("ReleasePagination.FetchLatestStableReleaseJson") &&
             updaterSource.Contains("ReleasePagination.FetchLatestStableReleaseJson"), "Setup and Updater both use the shared release selector");
+        Assert(setupSource.Contains("\"kurageno8156-lgtm/blockwhiz\"") &&
+            updaterSource.Contains("Repository = \"kurageno8156-lgtm/blockwhiz\""), "Setup and Updater target the same repository");
+        string resolveStart = "private string ResolveLatestAssetUrl(";
+        int resolveIndex = setupSource.IndexOf(resolveStart, StringComparison.Ordinal);
+        int resolveEnd = setupSource.IndexOf("const string nameMarker", resolveIndex, StringComparison.Ordinal);
+        Assert(resolveIndex >= 0 && resolveEnd > resolveIndex &&
+            !setupSource.Substring(resolveIndex, resolveEnd - resolveIndex).Contains("catch"),
+            "Setup does not swallow release lookup errors and continue toward installer launch");
         Assert(setupSource.Contains("if (installerUrl != null)") &&
             setupSource.IndexOf("HandoffToOfficialInstaller(installerUrl", StringComparison.Ordinal) > setupSource.IndexOf("if (installerUrl != null)", StringComparison.Ordinal),
             "Setup only launches the fallback installer after a verified asset URL is resolved");
