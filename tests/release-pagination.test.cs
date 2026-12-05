@@ -87,11 +87,11 @@ internal static class ReleasePaginationTests
         {
             ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
             {
-                throw new TimeoutException("mock request timeout");
+                throw new WebException("mock request timeout", WebExceptionStatus.Timeout);
             });
         }
-        catch (TimeoutException) { timeoutPropagated = true; }
-        Assert(timeoutPropagated, "propagates timeouts instead of returning a fallback release");
+        catch (WebException error) { timeoutPropagated = error.Status == WebExceptionStatus.Timeout; }
+        Assert(timeoutPropagated, "propagates HttpWebRequest timeout errors instead of returning a fallback release");
 
         string commaTitle = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"; title=\"page, two\"";
         Assert(ReleasePagination.GetNextPageUri(commaTitle, Repository, 1).Query == "?per_page=100&page=2", "does not split commas inside quoted Link parameters");
