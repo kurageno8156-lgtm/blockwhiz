@@ -15,12 +15,17 @@ async function boot() {
   const dataDir = app.getPath('userData');
   const { createApp } = await import('../src/app.mjs');
   const { createElectronTokenStore } = await import('../src/tokens.mjs');
-  const tokenStore = safeStorage.isEncryptionAvailable()
+  const { createUnavailableSecretStore } = await import('../src/secrets.mjs');
+  const encryptionAvailable = safeStorage.isEncryptionAvailable();
+  const tokenStore = encryptionAvailable
     ? createElectronTokenStore(safeStorage)
     : null;
   serverApp = await createApp({
     dataDir,
     tokenStore,
+    // OS の暗号化ストレージが使えない場合、Client Secret の保存は
+    // 平文フォールバックせず安全に失敗させる。
+    secretStore: encryptionAvailable ? undefined : createUnavailableSecretStore(),
     appVersion: app.getVersion(),
     persistSessions: true,
   });

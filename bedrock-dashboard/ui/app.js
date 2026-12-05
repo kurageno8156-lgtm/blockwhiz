@@ -96,6 +96,11 @@
       'settings.radius': 'Corner radius', 'settings.radiusStd': 'Standard', 'settings.radiusLarge': 'Large', 'settings.radiusMax': 'Max',
       'settings.fontSize': 'Font size', 'settings.fontSmall': 'Small', 'settings.fontNormal': 'Normal', 'settings.fontLarge': 'Large',
       'settings.motionHint': 'Animations are also reduced when the OS "reduce motion" setting is on.',
+      'settings.authSection': 'Authentication', 'settings.authProvider': 'Provider', 'settings.clientSecret': 'Client Secret',
+      'settings.clientSecretHint': 'For confidential clients. Leave empty to keep the existing value. Never shown again after saving.',
+      'settings.callbackUrl': 'Callback URL', 'settings.authTest': 'Test connection', 'settings.authTestOk': 'Connection test OK', 'settings.authTestFail': 'Connection test failed',
+      'settings.authDelete': 'Delete auth settings', 'settings.authDeleted': 'Auth settings deleted', 'settings.authSave': 'Save auth settings',
+      'settings.tenant': 'Tenant', 'settings.providerDocs': 'Provider documentation', 'settings.issuer': 'Issuer URL', 'settings.clientId': 'Client ID',
     },
   };
   function applyStaticStrings() {
@@ -154,12 +159,46 @@
     const errEl = $('#login-error');
     errEl.classList.add('hidden');
     const r = await api('/api/setup');
-    if (!r.config?.oidcConfigured) { $('#setup-box').classList.remove('hidden'); $('#login-box').classList.add('hidden'); return; }
+    if (!r.config?.oidcConfigured) {
+      $('#setup-box').classList.remove('hidden'); $('#login-box').classList.add('hidden');
+      // 既存の公開設定をフォームに反映（シークレットは取得不可＝空欄のまま）
+      if (r.auth) {
+        const a = r.auth;
+        if ($('#setup-provider')) $('#setup-provider').value = a.provider || 'custom';
+        syncAuthRows(a.provider, 'setup');
+        $('#setup-issuer').value = a.provider === 'custom' ? (a.issuer || '') : '';
+        if ($('#setup-tenant')) $('#setup-tenant').value = a.tenant || '';
+        $('#setup-clientid').value = a.clientId || '';
+        if ($('#setup-callback')) $('#setup-callback').textContent = a.callbackUrl || '';
+      }
+      return;
+    }
     errEl.textContent = tt('loginRedirect'); errEl.classList.remove('hidden');
     window.location.href = '/auth/login';
   });
+  // --- auth provider 選択に応じた表示切替 ---
+  function syncAuthRows(provider, prefix) {
+    const p = provider || 'custom';
+    const issuerRow = $(`#${prefix}-issuer-row`);
+    const tenantRow = $(`#${prefix}-tenant-row`);
+    // Issuer 入力は汎用 OIDC のみ。プリセットは固定値/テナント指定のため非表示。
+    if (issuerRow) issuerRow.classList.toggle('hidden', p !== 'custom');
+    if (tenantRow) tenantRow.classList.toggle('hidden', p !== 'microsoft');
+  }
+  $('#setup-provider')?.addEventListener('change', (e) => syncAuthRows(e.target.value, 'setup'));
+  $('#auth-provider')?.addEventListener('change', (e) => syncAuthRows(e.target.value, 'auth'));
+
   $('#setup-save').addEventListener('click', async () => {
-    await api('/api/setup', { method: 'POST', body: { oidcIssuer: $('#setup-issuer').value.trim(), oidcClientId: $('#setup-clientid').value.trim() } });
+    const provider = $('#setup-provider')?.value || 'custom';
+    const body = {
+      provider,
+      oidcIssuer: $('#setup-issuer').value.trim(),
+      oidcClientId: $('#setup-clientid').value.trim(),
+      oidcTenant: $('#setup-tenant')?.value.trim() || '',
+    };
+    const secret = $('#setup-secret')?.value || '';
+    if (secret) body.clientSecret = secret;
+    await api('/api/setup', { method: 'POST', body });
     $('#setup-msg').textContent = 'OK';
     setTimeout(() => window.location.href = '/auth/login', 300);
   });
@@ -348,8 +387,7 @@
     state.config = r.config;
     $('#set-bdsdir').value = r.config.bdsDir || '';
     $('#set-allowraw').checked = !!r.config.allowRawCommands;
-    $('#set-issuer').value = r.config.oidcIssuer || '';
-    $('#set-clientid').value = r.config.oidcClientId || '';
+    loadAuthForm(r.auth);
     $('#set-lang').value = state.lang;
     $('#set-theme').value = r.config.uiTheme || 'soft';
     $('#set-motion').value = r.config.uiMotion === false ? 'off' : 'on';
@@ -363,8 +401,6 @@
     const body = {
       bdsDir: $('#set-bdsdir').value.trim(),
       allowRawCommands: $('#set-allowraw').checked,
-      oidcIssuer: $('#set-issuer').value.trim(),
-      oidcClientId: $('#set-clientid').value.trim(),
       lang: $('#set-lang').value,
       ...readUiPrefs(),
     };
@@ -379,6 +415,61 @@
     badge.textContent = tt('settingsSaved');
     msg.appendChild(badge);
     setTimeout(() => { badge.classList.add('out'); setTimeout(() => badge.remove(), 500); }, 1800);
+  });
+
+  // --- auth settings ---
+  function loadAuthForm(auth) {
+    if (!auth) return;
+    $('#auth-provider').value = auth.provider || 'custom';
+    syncAuthRows(auth.provider, 'auth');
+    // issuer 入力は custom のみ有効（プリセットはサーバー側で固定値を使用）
+    $('#auth-issuer').value = auth.provider === 'custom' ? (auth.issuer || '') : '';
+    $('#auth-tenant').value = auth.tenant || '';
+    $('#auth-clientid').value = auth.clientId || '';
+    $('#auth-secret').value = '';
+    $('#auth-secret').placeholder = auth.hasSecret ? '••••••••' : 'not set';
+    $('#auth-callback').textContent = auth.callbackUrl || '';
+    const docs = $('#auth-docs');
+    if (auth.docsUrl) { docs.href = auth.docsUrl; docs.classList.remove('hidden'); }
+    else docs.classList.add('hidden');
+    const status = $('#auth-status');
+    status.textContent = [
+      auth.providerName || auth.provider,
+      auth.hasSecret ? (state.lang === 'ja' ? 'Client Secret: 設定済み' : 'Client Secret: set') : (state.lang === 'ja' ? 'Client Secret: 未設定' : 'Client Secret: not set'),
+      auth.configured ? '' : (state.lang === 'ja' ? '（未設定）' : ' (not configured)'),
+    ].filter(Boolean).join(' — ');
+  }
+
+  $('#auth-save')?.addEventListener('click', async () => {
+    const provider = $('#auth-provider').value;
+    const body = {
+      provider,
+      clientId: $('#auth-clientid').value.trim(),
+      tenant: $('#auth-tenant').value.trim(),
+    };
+    if (provider === 'custom') body.issuer = $('#auth-issuer').value.trim();
+    const secret = $('#auth-secret').value;
+    if (secret) body.clientSecret = secret;
+    const r = await api('/api/auth/config', { method: 'POST', body });
+    if (r.auth) loadAuthForm(r.auth);
+    $('#auth-secret').value = '';
+    $('#auth-status').textContent = state.lang === 'ja' ? '保存しました' : 'Saved';
+  });
+
+  $('#auth-test')?.addEventListener('click', async () => {
+    const status = $('#auth-status');
+    status.textContent = '…';
+    const r = await api('/api/auth/test', { method: 'POST', body: {} });
+    status.textContent = r.ok
+      ? (state.lang === 'ja' ? `接続テスト成功 (${r.provider})` : `Connection test OK (${r.provider})`)
+      : (state.lang === 'ja' ? '接続テスト失敗' : 'Connection test failed');
+  });
+
+  $('#auth-delete')?.addEventListener('click', async () => {
+    if (!confirm(state.lang === 'ja' ? '認証設定を削除しますか？既存セッションは無効になります。' : 'Delete auth settings? Existing sessions will be invalidated.')) return;
+    const r = await api('/api/auth/config', { method: 'DELETE' });
+    if (r.auth) loadAuthForm(r.auth);
+    $('#auth-status').textContent = state.lang === 'ja' ? '認証設定を削除しました' : 'Auth settings deleted';
   });
 
   // --- boot ---

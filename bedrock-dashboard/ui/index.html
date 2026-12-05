@@ -33,10 +33,20 @@
         <p id="login-error" class="error-text hidden"></p>
       </div>
       <div id="setup-box" class="hidden">
-        <h2 data-i18n="settings.oidcSection">OIDC 認証</h2>
-        <label>Issuer URL<input id="setup-issuer" type="url" placeholder="https://issuer.example.com"></label>
-        <label>Client ID<input id="setup-clientid" type="text" placeholder="public-client-id"></label>
-        <button id="setup-save" class="primary" data-i18n="settings.save">保存</button>
+        <h2 data-i18n="settings.authSection">認証</h2>
+        <label><span data-i18n="settings.authProvider">プロバイダー</span>
+          <select id="setup-provider">
+            <option value="custom">Generic OIDC</option>
+            <option value="google">Google</option>
+            <option value="microsoft">Microsoft Entra ID</option>
+            <option value="github">GitHub</option>
+          </select></label>
+        <label id="setup-issuer-row"><span data-i18n="settings.issuer">Issuer URL</span><input id="setup-issuer" type="url" placeholder="https://issuer.example.com"></label>
+        <label id="setup-tenant-row" class="hidden"><span data-i18n="settings.tenant">Tenant</span><input id="setup-tenant" type="text" placeholder="organizations"></label>
+        <label><span data-i18n="settings.clientId">Client ID</span><input id="setup-clientid" type="text" placeholder="client-id"></label>
+        <label><span data-i18n="settings.clientSecret">Client Secret</span><input id="setup-secret" type="password" autocomplete="off" placeholder="optional"></label>
+        <p class="muted" id="setup-callback"></p>
+        <button id="setup-save" class="primary" data-i18n="settings.authSave">認証設定を保存</button>
         <p id="setup-msg" class="muted"></p>
       </div>
       <button id="lang-toggle" class="ghost lang-btn">English</button>
@@ -134,9 +144,27 @@
         </div>
         <label class="chk"><input type="checkbox" id="set-allowraw"> <span data-i18n="settings.allowRaw">任意コマンド入力を許可（上級者向け）</span></label>
       </section>
-      <section><h3 data-i18n="settings.oidcSection">OIDC 認証</h3>
-        <label><span data-i18n="settings.issuer">Issuer URL</span><input id="set-issuer" type="url"></label>
-        <label><span data-i18n="settings.clientId">Client ID</span><input id="set-clientid" type="text"></label>
+      <section><h3 data-i18n="settings.authSection">認証</h3>
+        <label><span data-i18n="settings.authProvider">プロバイダー</span>
+          <select id="auth-provider">
+            <option value="custom">Generic OIDC (Discovery)</option>
+            <option value="google">Google</option>
+            <option value="microsoft">Microsoft Entra ID</option>
+            <option value="github">GitHub</option>
+          </select></label>
+        <label id="auth-issuer-row"><span data-i18n="settings.issuer">Issuer URL</span><input id="auth-issuer" type="url"></label>
+        <label id="auth-tenant-row" class="hidden"><span data-i18n="settings.tenant">Tenant</span><input id="auth-tenant" type="text"></label>
+        <label><span data-i18n="settings.clientId">Client ID</span><input id="auth-clientid" type="text" autocomplete="off"></label>
+        <label><span data-i18n="settings.clientSecret">Client Secret</span><input id="auth-secret" type="password" autocomplete="off" placeholder="unchanged"></label>
+        <p class="muted" data-i18n="settings.clientSecretHint">confidential client 用。未入力なら既存の値を保持します。保存後に再表示されません。</p>
+        <p class="muted"><span data-i18n="settings.callbackUrl">Callback URL</span>: <code id="auth-callback"></code></p>
+        <p id="auth-status" class="muted"></p>
+        <div class="actions">
+          <button id="auth-save" class="primary" data-i18n="settings.authSave">認証設定を保存</button>
+          <button id="auth-test" class="ghost" data-i18n="settings.authTest">接続テスト</button>
+          <button id="auth-delete" class="ghost danger-text" data-i18n="settings.authDelete">認証設定を削除</button>
+          <a id="auth-docs" class="ghost hidden" href="#" target="_blank" rel="noopener" data-i18n="settings.providerDocs">プロバイダー公式ドキュメント</a>
+        </div>
       </section>
       <section><h3 data-i18n="settings.appearance">表示</h3>
         <label><span data-i18n="settings.language">言語</span>

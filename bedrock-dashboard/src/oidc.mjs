@@ -54,12 +54,12 @@ export function generatePkce() {
 
 export function randomToken(bytes = 32) { return crypto.randomBytes(bytes).toString('base64url'); }
 
-export function buildAuthUrl(meta, { clientId, redirectUri, state, nonce, challenge }) {
+export function buildAuthUrl(meta, { clientId, redirectUri, state, nonce, challenge, scope }) {
   const u = new URL(meta.authorization_endpoint);
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', clientId);
   u.searchParams.set('redirect_uri', redirectUri);
-  u.searchParams.set('scope', 'openid profile email');
+  u.searchParams.set('scope', scope || 'openid profile email');
   u.searchParams.set('state', state);
   u.searchParams.set('nonce', nonce);
   u.searchParams.set('code_challenge', challenge);
@@ -79,12 +79,14 @@ export function assertRedirectUri(redirectUri, allowed) {
   return true;
 }
 
-export async function exchangeCode(meta, { code, verifier, redirectUri, clientId }) {
+export async function exchangeCode(meta, { code, verifier, redirectUri, clientId, clientSecret }) {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code, redirect_uri: redirectUri,
     client_id: clientId, code_verifier: verifier,
   });
+  // Confidential client 用。設定されている場合のみ送信（公開クライアントでは不要）。
+  if (clientSecret) body.set('client_secret', clientSecret);
   const res = await fetch(meta.token_endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },

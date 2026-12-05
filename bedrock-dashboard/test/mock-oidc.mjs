@@ -4,7 +4,7 @@ import http from 'node:http';
 import { generateKeyPair, exportJWK, SignJWT, createLocalJWKSet } from 'jose';
 import crypto from 'node:crypto';
 
-export async function startMockProvider({ issuer = null, badSignature = false, wrongNonce = null, expired = false, discoveryIssuerMismatch = false } = {}) {
+export async function startMockProvider({ issuer = null, badSignature = false, wrongNonce = null, expired = false, discoveryIssuerMismatch = false, expectedSecret = null } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);
   jwk.kid = 'test-key-1'; jwk.alg = 'RS256'; jwk.use = 'sig';
@@ -46,6 +46,10 @@ export async function startMockProvider({ issuer = null, badSignature = false, w
       req.on('end', async () => {
         const params = new URLSearchParams(body);
         state.tokenRequests.push(Object.fromEntries(params));
+        // confidential client シミュレーション: 期待シークレットが設定されている場合は検証
+        if (expectedSecret !== null && params.get('client_secret') !== expectedSecret) {
+          return send(401, { error: 'invalid_client' });
+        }
         const nonce = state.expectedNonce;
         const now = Math.floor(Date.now() / 1000);
         const claims = {
@@ -78,6 +82,61 @@ export async function startMockProvider({ issuer = null, badSignature = false, w
   const issuerUrl = `http://127.0.0.1:${port}`;
   return {
     issuer: issuerUrl, port, server, state,
+    close: () => new Promise(r => server.close(r)),
+  };
+}
+
+// GitHub OAuth モック。authorize/token/userinfo をローカル HTTP で提供。
+// 実 GitHub と同じ Web フロー（code → access_token → userinfo）を模倣する。
+export async function startMockGithub({ expectedSecret = null, userId = 42 } = {}) {
+  const state = { lastAuthParams: null, tokenRequests: [], code: null };
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const send = (code, obj, headers = {}) => {
+      res.writeHead(code, { 'content-type': 'application/json', ...headers });
+      res.end(JSON.stringify(obj));
+    };
+    if (url.pathname === '/login/oauth/authorize') {
+      state.lastAuthParams = Object.fromEntries(url.searchParams);
+      const redirect = url.searchParams.get('redirect_uri');
+      const st = url.searchParams.get('state');
+      state.code = crypto.randomBytes(16).toString('hex');
+      res.writeHead(302, { location: `${redirect}?code=${state.code}&state=${st}` });
+      return res.end();
+    }
+    if (url.pathname === '/login/oauth/access_token') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        const params = new URLSearchParams(body);
+        state.tokenRequests.push(Object.fromEntries(params));
+        if (expectedSecret !== null && params.get('client_secret') !== expectedSecret) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'bad_verification_code', error_description: 'secret mismatch' }));
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ access_token: 'gho_mock_token', token_type: 'bearer', scope: 'read:user user:email' }));
+      });
+      return;
+    }
+    if (url.pathname === '/user') {
+      const auth = req.headers.authorization || '';
+      if (!auth.startsWith('Bearer gho_mock_token')) return send(401, { message: 'Bad credentials' });
+      return send(200, { id: userId, login: 'mockuser', name: 'Mock User', email: 'mock@example.com' });
+    }
+    res.writeHead(404); res.end('not found');
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    base, port, server, state,
+    endpoints: {
+      authorize: `${base}/login/oauth/authorize`,
+      token: `${base}/login/oauth/access_token`,
+      userinfo: `${base}/user`,
+    },
     close: () => new Promise(r => server.close(r)),
   };
 }

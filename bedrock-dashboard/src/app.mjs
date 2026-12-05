@@ -10,6 +10,8 @@ import { BdsManager, isSafeCommand, worldNameFromDir } from './bds.mjs';
 import { loadConfig, saveConfig, publicConfig, applyConfigPatch, defaultDataDir } from './config.mjs';
 import { t } from './i18n.mjs';
 import { createSafeStorageTokenStore } from './tokens.mjs';
+import { PROVIDERS, PROVIDER_IDS, resolveAuth, buildGithubAuthUrl, exchangeGithubCode, fetchGithubUser, testOAuthReachability } from './providers.mjs';
+import { createFileSecretStore, createUnavailableSecretStore, SECRET_KEY_OIDC_CLIENT } from './secrets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(__dirname, '..', 'ui');
@@ -45,6 +47,9 @@ export async function createApp(options = {}) {
     persistFile: options.persistSessions === false ? null : path.join(dataDir, 'sessions.enc.json'),
   });
   const bds = new BdsManager(dataDir);
+  // Client Secret 用の暗号化ストア。tokenStore が無い環境では利用不可（安全に失敗）。
+  const secretStore = options.secretStore || createFileSecretStore(tokenStore, dataDir);
+  const providerOverrides = options.providerOverrides || {};
   const sseClients = new Set();
   bds.subscribe((entry) => {
     const line = `data: ${JSON.stringify(entry)}\n\n`;
@@ -80,6 +85,67 @@ export async function createApp(options = {}) {
 
   function lang() { return cfgRef.current.lang || 'ja'; }
 
+  // API/UI へ返す認証情報（シークレット本体は絶対に含めない）
+  function authPub() {
+    const c = cfgRef.current;
+    let a;
+    try { a = resolveAuth(c, providerOverrides); } catch { a = { provider: 'custom', kind: 'oidc', clientId: '', issuer: c.oidcIssuer || '', preset: PROVIDERS.custom }; }
+    const p = a.preset || PROVIDERS.custom;
+    return {
+      provider: a.provider,
+      providerName: p.name || a.provider,
+      kind: a.kind,
+      clientId: c.oidcClientId || '',
+      issuer: a.kind === 'oidc' ? (a.issuer || '') : '',
+      tenant: c.oidcTenant || '',
+      issuerEditable: !!p.issuerEditable,
+      tenantEditable: !!p.tenant,
+      tenantHint: p.tenantHint || '',
+      docsUrl: p.docs || '',
+      hasSecret: secretStore.available ? secretStore.has(SECRET_KEY_OIDC_CLIENT) : false,
+      secretStorageAvailable: secretStore.available,
+      callbackUrl: `http://127.0.0.1:${c.port}/auth/callback`,
+      configured: !!(c.oidcClientId && (a.kind === 'oauth' || a.issuer)),
+    };
+  }
+
+  function currentClientSecret() {
+    if (!secretStore.available) return null;
+    return secretStore.get(SECRET_KEY_OIDC_CLIENT);
+  }
+
+  // 認証設定の保存（/api/setup と /api/auth/config で共用）。
+  // clientSecret が空文字なら既存値を維持、clearSecret=true で削除。
+  function saveAuthConfig(body) {
+    const c = cfgRef.current;
+    const provider = String(body.provider ?? c.authProvider ?? 'custom');
+    if (!PROVIDER_IDS.includes(provider)) return { error: 'badRequest' };
+    // シークレット保存は暗号化ストア必須（無ければ安全に失敗）
+    if (typeof body.clientSecret === 'string' && body.clientSecret && !secretStore.available) {
+      return { error: 'secretUnavailable' };
+    }
+    if (body.clearSecret && secretStore.available) secretStore.delete(SECRET_KEY_OIDC_CLIENT);
+    if (typeof body.clientSecret === 'string' && body.clientSecret && secretStore.available) {
+      secretStore.set(SECRET_KEY_OIDC_CLIENT, body.clientSecret);
+    }
+    // フィールド名は clientId/issuer/tenant。旧クライアント互換で oidcXxx も受け付ける。
+    const issuer = 'issuer' in body ? body.issuer : body.oidcIssuer;
+    const clientId = 'clientId' in body ? body.clientId : body.oidcClientId;
+    const tenant = 'tenant' in body ? body.tenant : body.oidcTenant;
+    const patch = { authProvider: provider };
+    if (issuer !== undefined) patch.oidcIssuer = String(issuer ?? '');
+    if (clientId !== undefined) patch.oidcClientId = String(clientId ?? '');
+    if (tenant !== undefined) patch.oidcTenant = String(tenant ?? '');
+    const next = applyConfigPatch(c, patch);
+    const changed = ['authProvider', 'oidcIssuer', 'oidcClientId', 'oidcTenant']
+      .some((k) => next[k] !== c[k]) || !!body.clientSecret || !!body.clearSecret;
+    saveConfig(configFile, next); cfgRef.current = next;
+    discoveryCache.clear();
+    // プロバイダー/資格情報の変更時は既存セッションを破棄（別 IdP のセッションを残さない）
+    if (changed) sessions.destroyAll();
+    return { ok: true };
+  }
+
 
 
   // ---------- API ハンドラ ----------
@@ -96,32 +162,40 @@ export async function createApp(options = {}) {
 
     // --- 公開 ---
     if (method === 'GET' && pathname === '/api/health') return json(200, { ok: true, version: options.appVersion || '0.1.0' });
-    if (method === 'GET' && pathname === '/api/config/public') return json(200, { ok: true, config: publicConfig(cfg) });
+    if (method === 'GET' && pathname === '/api/config/public') return json(200, { ok: true, config: publicConfig(cfg), auth: authPub() });
+    if (method === 'GET' && pathname === '/api/auth/providers') {
+      return json(200, { ok: true, providers: PROVIDER_IDS.map((id) => ({ id, name: PROVIDERS[id].name, kind: PROVIDERS[id].kind, docs: PROVIDERS[id].docs || '' })) });
+    }
     if (method === 'GET' && pathname === '/api/i18n') return json(200, { ok: true, lang: lang(), strings: null });
 
-    // --- セットアップ（未認証・localhost のみで公開する最小限のOIDC設定） ---
+    // --- セットアップ（未認証・localhost のみで公開する最小限の認証設定） ---
     if (pathname === '/api/setup') {
       if (!checkCsrf(req, [`127.0.0.1:${cfg.port}`, `localhost:${cfg.port}`])) return err(403, 'forbidden');
-      if (method === 'GET') return json(200, { ok: true, config: { oidcIssuer: cfg.oidcIssuer, oidcClientId: cfg.oidcClientId, oidcConfigured: !!(cfg.oidcIssuer && cfg.oidcClientId) } });
+      if (method === 'GET') return json(200, { ok: true, config: { oidcIssuer: cfg.oidcIssuer, oidcClientId: cfg.oidcClientId, oidcConfigured: !!(cfg.oidcClientId && (cfg.authProvider === 'github' || cfg.oidcIssuer)), auth: authPub() } });
       if (method === 'POST') {
         const body = await readBody(req);
-        const next = applyConfigPatch(cfg, { oidcIssuer: body.oidcIssuer, oidcClientId: body.oidcClientId });
-        discoveryCache.clear();
-        saveConfig(configFile, next); cfgRef.current = next;
-        return json(200, { ok: true });
+        const r = saveAuthConfig(body);
+        if (r.error) return err(r.error === 'secretUnavailable' ? 503 : 400, r.error);
+        return json(200, { ok: true, auth: authPub() });
       }
     }
 
-    // --- OIDC ---
+    // --- OIDC / OAuth ---
     if (method === 'GET' && pathname === '/auth/login') {
-      if (!cfg.oidcIssuer || !cfg.oidcClientId) return err(400, 'oidcNotConfigured');
+      const auth = resolveAuth(cfg, providerOverrides);
+      if (!cfg.oidcClientId || (auth.kind === 'oidc' && !auth.issuer)) return err(400, 'oidcNotConfigured');
       try {
-        const meta = await getDiscovery(cfg.oidcIssuer);
         const nonce = randomToken();
         const { verifier, challenge } = generatePkce();
         const redirectUri = `http://127.0.0.1:${cfg.port}/auth/callback`;
-        const state = sessions.beginAuth({ nonce, verifier, challenge, redirectUri });
-        const url = buildAuthUrl(meta, { clientId: cfg.oidcClientId, redirectUri, state, nonce, challenge });
+        const state = sessions.beginAuth({ nonce, verifier, challenge, redirectUri, provider: auth.provider });
+        let url;
+        if (auth.kind === 'oauth') {
+          url = buildGithubAuthUrl(auth, { redirectUri, state, challenge });
+        } else {
+          const meta = await getDiscovery(auth.issuer);
+          url = buildAuthUrl(meta, { clientId: auth.clientId, redirectUri, state, nonce, challenge, scope: auth.scopes });
+        }
         return redirect(res, url);
       } catch (e) {
         return err(502, 'loginFailed');
@@ -136,9 +210,17 @@ export async function createApp(options = {}) {
       if (!pending || !code) return err(401, 'loginFailed');
       try {
         assertRedirectUri(pending.redirectUri, `http://127.0.0.1:${cfg.port}/auth/callback`);
-        const meta = await getDiscovery(cfg.oidcIssuer);
-        const tokens = await exchangeCode(meta, { code, verifier: pending.verifier, redirectUri: pending.redirectUri, clientId: cfg.oidcClientId });
-        const claims = await verifyIdToken(meta, tokens.id_token, { clientId: cfg.oidcClientId, nonce: pending.nonce });
+        const auth = resolveAuth(cfg, providerOverrides);
+        const clientSecret = currentClientSecret();
+        let claims, tokens;
+        if (auth.kind === 'oauth') {
+          tokens = await exchangeGithubCode(auth, { code, verifier: pending.verifier, redirectUri: pending.redirectUri, clientSecret });
+          claims = await fetchGithubUser(auth, { accessToken: tokens.access_token });
+        } else {
+          const meta = await getDiscovery(auth.issuer);
+          tokens = await exchangeCode(meta, { code, verifier: pending.verifier, redirectUri: pending.redirectUri, clientId: auth.clientId, clientSecret });
+          claims = await verifyIdToken(meta, tokens.id_token, { clientId: auth.clientId, nonce: pending.nonce });
+        }
         const sid = sessions.createSession(claims, { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires_in: tokens.expires_in });
         bds._push('info', `login ok sub=${claims.sub || 'unknown'}`, 'system');
         return redirect(res, '/', { 'set-cookie': sessions.cookieFor(sid, false) });
@@ -152,11 +234,12 @@ export async function createApp(options = {}) {
       if (sid2) sessions.destroy(sid2);
       let logoutRedirect = null;
       try {
-        if (cfg.oidcIssuer) {
-          const meta = await getDiscovery(cfg.oidcIssuer);
+        const auth = resolveAuth(cfg, providerOverrides);
+        if (auth.kind === 'oidc' && auth.issuer) {
+          const meta = await getDiscovery(auth.issuer);
           if (meta.end_session_endpoint) {
             const u = new URL(meta.end_session_endpoint);
-            u.searchParams.set('client_id', cfg.oidcClientId);
+            u.searchParams.set('client_id', auth.clientId);
             u.searchParams.set('post_logout_redirect_uri', `http://127.0.0.1:${cfg.port}/`);
             logoutRedirect = u.toString();
           }
@@ -212,14 +295,48 @@ export async function createApp(options = {}) {
       }
     }
 
+    // 認証設定（シークレット本体は返さない・保存後に再表示しない）
+    if (method === 'GET' && pathname === '/api/auth/config') {
+      return json(200, { ok: true, auth: authPub(), providers: PROVIDER_IDS.map((id) => ({ id, name: PROVIDERS[id].name, kind: PROVIDERS[id].kind, docs: PROVIDERS[id].docs || '' })) });
+    }
+    if (method === 'POST' && pathname === '/api/auth/config') {
+      const body = await readBody(req);
+      const r = saveAuthConfig(body);
+      if (r.error) return err(r.error === 'secretUnavailable' ? 503 : 400, r.error);
+      return json(200, { ok: true, auth: authPub() });
+    }
+    if (method === 'DELETE' && pathname === '/api/auth/config') {
+      if (secretStore.available) secretStore.delete(SECRET_KEY_OIDC_CLIENT);
+      const next = applyConfigPatch(cfg, { authProvider: 'custom', oidcIssuer: '', oidcClientId: '', oidcTenant: '' });
+      saveConfig(configFile, next); cfgRef.current = next;
+      discoveryCache.clear();
+      sessions.destroyAll();
+      bds._push('info', 'auth config deleted', 'system');
+      return json(200, { ok: true, auth: authPub() });
+    }
+    if (method === 'POST' && pathname === '/api/auth/test') {
+      try {
+        const auth = resolveAuth(cfg, providerOverrides);
+        if (!cfg.oidcClientId || (auth.kind === 'oidc' && !auth.issuer)) return err(400, 'oidcNotConfigured');
+        if (auth.kind === 'oidc') {
+          const meta = await getDiscovery(auth.issuer);
+          return json(200, { ok: true, provider: auth.provider, issuer: meta.issuer });
+        }
+        const r = await testOAuthReachability(auth);
+        return json(200, { ok: true, provider: auth.provider, status: r.status });
+      } catch (e) {
+        return json(200, { ok: false, error: 'connection failed' });
+      }
+    }
+
     // 設定
-    if (method === 'GET' && pathname === '/api/settings') return json(200, { ok: true, config: publicConfig(cfg), dataDir });
+    if (method === 'GET' && pathname === '/api/settings') return json(200, { ok: true, config: publicConfig(cfg), auth: authPub(), dataDir });
     if (method === 'POST' && pathname === '/api/settings') {
       const body = await readBody(req);
       const next = applyConfigPatch(cfg, body);
       saveConfig(configFile, next); cfgRef.current = next;
       discoveryCache.clear();
-      return json(200, { ok: true, config: publicConfig(next) });
+      return json(200, { ok: true, config: publicConfig(next), auth: authPub() });
     }
 
     // server.properties

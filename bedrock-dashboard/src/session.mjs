@@ -44,9 +44,9 @@ export class SessionStore {
     } catch (_) { /* 永続化失敗は致命的でない */ }
   }
 
-  beginAuth({ nonce, verifier, challenge, redirectUri }) {
+  beginAuth({ nonce, verifier, challenge, redirectUri, provider }) {
     const state = crypto.randomBytes(24).toString('base64url');
-    this.pending.set(state, { nonce, verifier, challenge, redirectUri, createdAt: this.now() });
+    this.pending.set(state, { nonce, verifier, challenge, redirectUri, provider, createdAt: this.now() });
     this._sweepPending();
     return state;
   }
