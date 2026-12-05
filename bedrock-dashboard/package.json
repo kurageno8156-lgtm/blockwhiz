@@ -3,6 +3,7 @@
   "productName": "Bedrock Dashboard",
   "version": "0.1.0",
   "description": "Standalone dashboard for Minecraft Bedrock Dedicated Server (BDS) management and monitoring",
+  "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
   "type": "module",
   "private": true,
   "main": "electron/main.mjs",
@@ -25,7 +26,6 @@
   "build": {
     "appId": "com.bedrockdash.app",
     "productName": "Bedrock Dashboard",
-    "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
     "directories": {
       "output": "dist"
     },
