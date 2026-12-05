@@ -65,6 +65,9 @@ export function applyConfigPatch(cfg, patch) {
       next[k] = Math.max(1, Math.floor(Number(v) || 0));
     } else if (typeof DEFAULT_CONFIG[k] === 'boolean') {
       next[k] = !!v;
+    } else if (k === 'host') {
+      // LAN 公開を防ぐためループバックのみ許可
+      next[k] = ['127.0.0.1', 'localhost', '::1'].includes(String(v)) ? String(v) : '127.0.0.1';
     } else {
       next[k] = String(v ?? '');
     }

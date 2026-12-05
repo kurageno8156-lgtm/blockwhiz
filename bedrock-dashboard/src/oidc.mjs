@@ -20,7 +20,10 @@ async function fetchJson(url, opts = {}) {
 // issuer の末尾スラッシュを正規化して discovery を取得し検証する
 export async function discover(issuer) {
   const base = String(issuer || '').replace(/\/+$/, '');
-  if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)/.test(base)) {
+  const isHttps = base.startsWith('https://');
+  // http は localhost / 127.0.0.1 のみに限定（ホスト境界を厳密に判定）
+  const isLocalHttp = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(base);
+  if (!isHttps && !isLocalHttp) {
     throw new Error('issuer must be https (http allowed only for localhost)');
   }
   const meta = await fetchJson(`${base}/.well-known/openid-configuration`);
@@ -31,10 +34,13 @@ export async function discover(issuer) {
   if (meta.issuer && String(meta.issuer).replace(/\/+$/, '') !== base) {
     throw new Error('issuer mismatch in discovery document');
   }
-  // エンドポイントは同一 issuer 配下のみ許可（厳格な redirect 検証の一部）
+  // エンドポイントは同一 issuer 配下のみ許可（サブドメイン・類似ドメインを排除）
   for (const k of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'end_session_endpoint']) {
-    if (meta[k] && !String(meta[k]).startsWith(base + '/') && !String(meta[k]).startsWith(base)) {
-      throw new Error(`endpoint ${k} is outside issuer`);
+    if (meta[k]) {
+      const e = String(meta[k]);
+      if (e !== base && !e.startsWith(base + '/')) {
+        throw new Error(`endpoint ${k} is outside issuer`);
+      }
     }
   }
   return { ...meta, issuer: base };

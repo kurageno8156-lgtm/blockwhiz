@@ -266,9 +266,11 @@ export async function createApp(options = {}) {
 
   // ---------- 静的ファイル ----------
   function serveStatic(req, res, pathname) {
-    let rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
-    const file = path.normalize(path.join(UI_DIR, rel));
-    if (!file.startsWith(UI_DIR)) { res.writeHead(403); return res.end(); }
+    let rel;
+    try { rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, ''); }
+    catch { res.writeHead(400); return res.end('bad request'); }
+    const file = path.resolve(UI_DIR, rel);
+    if (file !== UI_DIR && !file.startsWith(UI_DIR + path.sep)) { res.writeHead(403); return res.end(); }
     fs.readFile(file, (e, data) => {
       if (e) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not found'); }
       const ext = path.extname(file).toLowerCase();
@@ -298,9 +300,10 @@ export async function createApp(options = {}) {
     return { port: server.address().port, host: server.address().address };
   }
 
-  function close() {
+  async function close() {
     for (const c of sseClients) { try { c.end(); } catch (_) {} }
     sseClients.clear();
+    try { await bds.shutdown(); } catch (_) {}
     return new Promise(r => server.close(r));
   }
 

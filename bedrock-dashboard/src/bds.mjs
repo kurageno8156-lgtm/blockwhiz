@@ -140,6 +140,23 @@ export class BdsManager {
     } catch (e) { return { ok: false, error: e.message }; }
   }
 
+  // アプリ終了時: 起動中の BDS を停止し、孤児プロセスを残さない
+  async shutdown() {
+    const proc = this.proc;
+    if (!proc) return;
+    try { proc.stdin.write('stop\n'); } catch (_) {}
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        try { proc.kill('SIGKILL'); } catch (_) {}
+        resolve();
+      }, 5000);
+      proc.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    this.proc = null;
+    this.status = 'stopped';
+    this.startedAt = null;
+  }
+
   _emitStatus() { try { this.onChange?.(this.statusInfo()); } catch (_) {} }
 
   statusInfo(dir) {
@@ -178,22 +195,32 @@ export class BdsManager {
     const file = path.join(dir, 'server.properties');
     const cur = this.readProperties(dir);
     const merged = { ...(cur.props || {}), ...props };
-    const lines = Object.entries(merged).map(([k, v]) => `${k}=${v}`);
+    // キー/値の改行を除去（properties インジェクション防止）
+    const clean = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
+    const lines = Object.entries(merged)
+      .filter(([k]) => clean(k) && !clean(k).startsWith('#') && !clean(k).startsWith('!'))
+      .map(([k, v]) => `${clean(k)}=${clean(v)}`);
     fs.writeFileSync(file, lines.join('\n') + '\n');
     return { ok: true };
   }
 
   // ---------- allowlist / ops / permissions ----------
+  static JSON_FILES = ['allowlist.json', 'permissions.json', 'ops.json'];
+  _jsonPath(dir, name) {
+    if (!BdsManager.JSON_FILES.includes(name)) return null;
+    return path.join(dir, name);
+  }
+
   readJson(dir, name) {
-    const file = path.join(dir, name);
+    const file = this._jsonPath(dir, name);
+    if (!file) return { ok: false, error: 'not allowed', name };
     try { return { ok: true, data: JSON.parse(fs.readFileSync(file, 'utf8')), name }; }
     catch (e) { return { ok: false, error: e.message, name }; }
   }
 
   writeJson(dir, name, data) {
-    const allowed = ['allowlist.json', 'permissions.json', 'ops.json'];
-    if (!allowed.includes(name)) return { ok: false, error: 'not allowed' };
-    const file = path.join(dir, name);
+    const file = this._jsonPath(dir, name);
+    if (!file) return { ok: false, error: 'not allowed' };
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
     return { ok: true };
   }
@@ -213,9 +240,17 @@ export class BdsManager {
 
   async backup(dir, worldName) {
     const worlds = this.worldDir(dir);
-    const candidates = worldName
-      ? [path.join(worlds, worldName)]
-      : (fs.existsSync(worlds) ? fs.readdirSync(worlds).map(n => path.join(worlds, n)) : []);
+    let candidates;
+    if (worldName) {
+      // worlds/ 配下のディレクトリ名のみ許可（パストラバーサル防止）
+      if (!/^[\w.\-一-龯ぁ-んァ-ヶー]+$/.test(worldName) || worldName.includes('..')) {
+        return { ok: false, error: 'bad world name' };
+      }
+      const target = path.join(worlds, worldName);
+      candidates = fs.existsSync(target) ? [target] : [];
+    } else {
+      candidates = fs.existsSync(worlds) ? fs.readdirSync(worlds).map(n => path.join(worlds, n)) : [];
+    }
     if (!candidates.length) return { ok: false, error: 'no world found' };
     fs.mkdirSync(this.backupsDir, { recursive: true });
     const results = [];

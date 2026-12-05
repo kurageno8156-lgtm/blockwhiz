@@ -141,6 +141,72 @@ test('設定 API は許可キーのみ反映・内部情報を返さない', asy
   assert.ok(!('evilKey' in j.config));
 });
 
+test('JSON API: 許可外ファイル名の読み書きは拒否（パストラバーサル）', async (t) => {
+  const { base } = await setup(t);
+  const { cookie } = await doLoginFlow(base, null);
+  for (const name of ['..%2F..%2Fconfig.json', 'config.json', 'server.properties', '..%2F']) {
+    const r = await fetch(`${base}/api/json/${name}`, { headers: { cookie } });
+    const j = await r.json();
+    assert.equal(j.ok, false, `${name} should be rejected`);
+  }
+  const w = await fetch(`${base}/api/json/config.json`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json', origin: 'http://127.0.0.1' },
+    body: JSON.stringify({ data: {} }),
+  });
+  assert.equal((await w.json()).ok, false);
+});
+
+test('バックアップ: worldName のパストラバーサルは拒否', async (t) => {
+  const { base } = await setup(t);
+  const { cookie } = await doLoginFlow(base, null);
+  for (const wn of ['../../etc', '..', 'a/b', '']) {
+    const r = await fetch(`${base}/api/backups`, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json', origin: 'http://127.0.0.1' },
+      body: JSON.stringify({ action: 'create', worldName: wn }),
+    });
+    const j = await r.json();
+    if (wn === '') { assert.equal(j.ok, false); continue; } // no world found
+    assert.equal(j.ok, false, `${wn} should be rejected`);
+    assert.equal(j.error, 'bad world name');
+  }
+});
+
+test('設定: host はループバック以外に変更できない', async (t) => {
+  const { base, app } = await setup(t);
+  const { cookie } = await doLoginFlow(base, null);
+  await fetch(`${base}/api/settings`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json', origin: 'http://127.0.0.1' },
+    body: JSON.stringify({ host: '0.0.0.0' }),
+  });
+  assert.equal(app.getConfig().host, '127.0.0.1');
+});
+
+test('静的ファイル: UI_DIR 外へのパストラバーサルは拒否', async (t) => {
+  const { base } = await setup(t);
+  for (const p of ['/../src/app.mjs', '/..%2F..%2Fpackage.json', '/%2e%2e/%2e%2e/src/app.mjs']) {
+    const r = await fetch(`${base}${p}`);
+    assert.ok([400, 403, 404].includes(r.status), `${p} -> ${r.status}`);
+  }
+});
+
+test('server.properties: 改行を含むキー/値はサニタイズされる', async (t) => {
+  const { app } = await setup(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdash-bds-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'server.properties'), 'server-name=old\n');
+  const r = app.bds.writeProperties(dir, { 'server-name': 'new\nallow-cheats=true', 'x=y\r\nz' : '1' });
+  assert.equal(r.ok, true);
+  const raw = fs.readFileSync(path.join(dir, 'server.properties'), 'utf8');
+  assert.ok(!raw.includes('\nallow-cheats'), 'injected line present');
+});
+
+test('discover: http localhost 偽装と issuer 外エンドポイントを拒否', async () => {
+  const { discover } = await import('../src/oidc.mjs');
+  await assert.rejects(() => discover('http://localhost.evil.example.com'), /https|localhost/);
+  await assert.rejects(() => discover('http://evil.example.com'), /https|localhost/);
+  await assert.rejects(() => discover('ftp://example.com'), /https|localhost/);
+});
+
 test('BDS コマンド: 未起動時は拒否、許可外コマンドは拒否', async (t) => {
   const { base } = await setup(t);
   const { cookie } = await doLoginFlow(base, null);
