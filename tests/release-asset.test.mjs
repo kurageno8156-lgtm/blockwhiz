@@ -120,18 +120,22 @@ test('isBlockWhizReleaseTag: 非 semver / 空タグは false', () => {
   assert.equal(isBlockWhizReleaseTag(''), false);
   assert.equal(isBlockWhizReleaseTag(null), false);
   assert.equal(isBlockWhizReleaseTag(undefined), false);
+  assert.equal(isBlockWhizReleaseTag('v2147483648.0.0'), false); // C# Version の上限と一致
 });
 
 test('selectBlockWhizRelease: bedrock が最新でも BlockWhiz リリースを選べる', () => {
   // GitHub API の releases 一覧を模倣（新しい順）
   const releases = [
-    { tag_name: 'bedrock-dashboard-v0.1.2' },
-    { tag_name: 'v1.9.1' },
-    { tag_name: 'v1.9.0' },
+    { tag_name: 'bedrock-dashboard-v0.1.2', draft: false, prerelease: false },
+    { tag_name: 'v1.9.3', draft: true, prerelease: false },
+    { tag_name: 'v1.9.2', draft: false, prerelease: true },
+    { tag_name: 'v1.9.1', draft: false, prerelease: false },
+    { tag_name: 'v1.9.0', draft: false, prerelease: false },
   ];
   assert.equal(selectBlockWhizRelease(releases).tag_name, 'v1.9.1');
   // bedrock のみ → undefined（誤って BlockWhiz 扱いしない）
   assert.equal(selectBlockWhizRelease([releases[0]]), undefined);
+  assert.equal(selectBlockWhizRelease([{ tag_name: 'v1.9.9' }]), undefined); // 不完全なリリース情報を安定版扱いしない
   assert.equal(selectBlockWhizRelease([]), undefined);
   assert.equal(selectBlockWhizRelease(null), undefined);
 });

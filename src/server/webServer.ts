@@ -37,7 +37,7 @@ import {
   cloudRequestPasswordReset, cloudConfirmPasswordReset,
   cloudDeleteAccount, cloudChangeEmail,
 } from './cloudAuth.js';
-import { findReleaseAsset, selectBlockWhizRelease } from './releaseAsset.js';
+import { fetchLatestBlockWhizRelease, findReleaseAsset } from './releaseAsset.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -657,18 +657,21 @@ export class WebServer {
       try {
         const now = Date.now();
         if (!this.updateCheckCache || now - this.updateCheckCache.at > 10 * 60 * 1000) {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 8000);
-          // releases/latest は bedrock-dashboard 等の別アプリリリースを
-          // 返し得るため、一覧から BlockWhiz タグ（vX.Y.Z）のみを選択する。
-          const gh = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
-            headers: { 'User-Agent': 'CraftMate', Accept: 'application/vnd.github+json' },
-            signal: ctrl.signal,
+          // 期限切れの候補を失敗時に再利用せず、最大500件を最後まで検証する。
+          this.updateCheckCache = null;
+          const rel = await fetchLatestBlockWhizRelease(repo, async (url) => {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 8000);
+            try {
+              return await fetch(url, {
+                headers: { 'User-Agent': 'CraftMate', Accept: 'application/vnd.github+json' },
+                signal: ctrl.signal,
+                redirect: 'error',
+              });
+            } finally {
+              clearTimeout(timer);
+            }
           });
-          clearTimeout(timer);
-          if (!gh.ok) throw new Error(`GitHub API ${gh.status}`);
-          const list = await gh.json() as Array<{ tag_name?: string; html_url?: string; assets?: Array<{ name: string; browser_download_url: string; digest?: string }> }>;
-          const rel = selectBlockWhizRelease(list);
           if (!rel) throw new Error('No BlockWhiz release found');
           this.updateCheckCache = { at: now, data: rel };
         }

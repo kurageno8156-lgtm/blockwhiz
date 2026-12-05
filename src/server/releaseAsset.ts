@@ -6,24 +6,145 @@ export interface ReleaseAsset {
 
 export interface GitHubRelease {
   tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   html_url?: string;
   assets?: ReleaseAsset[];
 }
 
-// BlockWhiz 本体のリリースタグは vX.Y.Z 形式。
-// bedrock-dashboard-vX.Y.Z など別アプリのリリースが releases/latest に
-// 選ばれても取り違えないよう、タグ形式で明示的にフィルタする。
+// C# の Version と同じ signed 32-bit component range を使い、
+// Setup / Updater / Web の安定版タグ判定を揃える。
 const BLOCKWHIZ_TAG = /^v\d+\.\d+\.\d+$/;
+const MAX_VERSION_COMPONENT = 2147483647;
 
-export function isBlockWhizReleaseTag(tag: string | undefined | null): boolean {
-  return typeof tag === 'string' && BLOCKWHIZ_TAG.test(tag);
+export const RELEASE_PAGE_SIZE = 100;
+export const MAX_RELEASE_PAGES = 5;
+
+export interface ReleasePageResponse {
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
 }
 
-// releases 一覧（created_at 降順）から最初の BlockWhiz リリースを返す。
-// 見つからなければ undefined。
+export type ReleasePageFetcher = (url: string) => Promise<ReleasePageResponse>;
+
+function parseBlockWhizVersion(tag: string | undefined | null): [number, number, number] | null {
+  if (typeof tag !== 'string' || !BLOCKWHIZ_TAG.test(tag)) return null;
+  const parts = tag.slice(1).split('.').map(Number);
+  if (parts.length !== 3 || parts.some(part => !Number.isInteger(part) || part < 0 || part > MAX_VERSION_COMPONENT)) return null;
+  return parts as [number, number, number];
+}
+
+export function isBlockWhizReleaseTag(tag: string | undefined | null): boolean {
+  return parseBlockWhizVersion(tag) !== null;
+}
+
+function compareVersions(left: [number, number, number], right: [number, number, number]): number {
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
+// API の作成日時順に依存せず、最大数値バージョンの安定版を選ぶ。
 export function selectBlockWhizRelease<T extends GitHubRelease>(releases: T[] | undefined | null): T | undefined {
   if (!releases || releases.length === 0) return undefined;
-  return releases.find(r => isBlockWhizReleaseTag(r && r.tag_name));
+  let selected: T | undefined;
+  let selectedVersion: [number, number, number] | null = null;
+  for (const release of releases) {
+    if (!release || release.draft !== false || release.prerelease !== false) continue;
+    const version = parseBlockWhizVersion(release.tag_name);
+    if (version && (!selectedVersion || compareVersions(version, selectedVersion) > 0)) {
+      selected = release;
+      selectedVersion = version;
+    }
+  }
+  return selected;
+}
+
+function splitLinkHeader(header: string): string[] {
+  const links: string[] = [];
+  let inAngle = false;
+  let inQuote = false;
+  let start = 0;
+  for (let i = 0; i < header.length; i++) {
+    const char = header[i];
+    if (char === '<' && !inQuote) inAngle = true;
+    else if (char === '>' && !inQuote) inAngle = false;
+    else if (char === '"' && !inAngle) inQuote = !inQuote;
+    else if (char === ',' && !inAngle && !inQuote) {
+      links.push(header.slice(start, i));
+      start = i + 1;
+    }
+  }
+  links.push(header.slice(start));
+  return links;
+}
+
+function isValidRepository(repository: string): boolean {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) return false;
+  return repository.split('/').every(part => part !== '.' && part !== '..');
+}
+
+export function getNextReleasePageUrl(linkHeader: string | null, repository: string, currentPage: number): string | null {
+  if (!linkHeader) return null;
+  let nextUrl: URL | null = null;
+  for (const link of splitLinkHeader(linkHeader)) {
+    const match = /^\s*<([^>]+)>\s*(.*)$/.exec(link);
+    if (!match) throw new Error('Malformed GitHub Link header.');
+    const rel = /(?:^|;)\s*rel\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(match[2]);
+    if (!rel) throw new Error('Malformed GitHub Link relation.');
+    const relations = (rel[1] || rel[2] || '').split(/\s+/);
+    if (!relations.some(value => value.toLowerCase() === 'next')) continue;
+
+    let candidate: URL;
+    try { candidate = new URL(match[1]); }
+    catch { throw new Error('Invalid GitHub pagination URL.'); }
+    if (candidate.protocol !== 'https:' || candidate.hostname.toLowerCase() !== 'api.github.com' ||
+        candidate.port !== '' || candidate.username !== '' || candidate.password !== '' || candidate.hash !== '' ||
+        candidate.pathname !== `/repos/${repository}/releases`) {
+      throw new Error('GitHub pagination link is outside the allowed API endpoint.');
+    }
+    const params = [...candidate.searchParams.entries()];
+    const pageSizes = candidate.searchParams.getAll('per_page');
+    const pages = candidate.searchParams.getAll('page');
+    const page = Number(pages[0]);
+    if (params.length !== 2 || pageSizes.length !== 1 || pages.length !== 1 ||
+        pageSizes[0] !== String(RELEASE_PAGE_SIZE) || !Number.isInteger(page) || page !== currentPage + 1) {
+      throw new Error('GitHub pagination link has invalid page parameters.');
+    }
+    if (nextUrl && nextUrl.href !== candidate.href) throw new Error('Conflicting next pages in GitHub Link header.');
+    nextUrl = candidate;
+  }
+  return nextUrl ? nextUrl.href : null;
+}
+
+// Setup/Updater と同じ取得範囲。全候補が確認できるまで結果を返さず、
+// 5ページを超える場合や途中のAPI失敗時は呼び出し元へ例外を返す。
+export async function fetchLatestBlockWhizRelease(
+  repository: string,
+  fetchPage: ReleasePageFetcher,
+): Promise<GitHubRelease | undefined> {
+  if (!isValidRepository(repository)) throw new Error('Invalid GitHub repository.');
+  const releases: GitHubRelease[] = [];
+  let page = 1;
+  while (true) {
+    const url = `https://api.github.com/repos/${repository}/releases?per_page=${RELEASE_PAGE_SIZE}&page=${page}`;
+    const response = await fetchPage(url);
+    if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+    const data = await response.json();
+    if (!Array.isArray(data)) throw new Error('Invalid GitHub release list.');
+    releases.push(...data as GitHubRelease[]);
+    const next = getNextReleasePageUrl(response.headers.get('Link'), repository, page);
+    if (!next) {
+      if (data.length >= RELEASE_PAGE_SIZE) throw new Error('Full release page has no valid next link.');
+      break;
+    }
+    if (page >= MAX_RELEASE_PAGES) throw new Error('Release scan limit reached; refusing a possibly outdated release.');
+    page++;
+  }
+  return selectBlockWhizRelease(releases);
 }
 
 // latest GitHub リリースの assets から自OS/arch用インストーラーを選択する。
