@@ -52,12 +52,17 @@ export function selectBlockWhizRelease<T extends GitHubRelease>(releases: T[] | 
   if (!releases || releases.length === 0) return undefined;
   let selected: T | undefined;
   let selectedVersion: [number, number, number] | null = null;
+  let selectedTag = '';
   for (const release of releases) {
     if (!release || release.draft !== false || release.prerelease !== false) continue;
     const version = parseBlockWhizVersion(release.tag_name);
-    if (version && (!selectedVersion || compareVersions(version, selectedVersion) > 0)) {
+    if (!version) continue;
+    const tag = release.tag_name as string;
+    const versionOrder = selectedVersion ? compareVersions(version, selectedVersion) : 1;
+    if (versionOrder > 0 || (versionOrder === 0 && tag > selectedTag)) {
       selected = release;
       selectedVersion = version;
+      selectedTag = tag;
     }
   }
   return selected;

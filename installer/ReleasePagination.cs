@@ -76,7 +76,10 @@ namespace CraftMateRelease
             candidates.Sort(delegate(KeyValuePair<Version, Dictionary<string, object>> left,
                 KeyValuePair<Version, Dictionary<string, object>> right)
             {
-                return right.Key.CompareTo(left.Key);
+                int versionOrder = right.Key.CompareTo(left.Key);
+                if (versionOrder != 0) return versionOrder;
+                return String.CompareOrdinal(Convert.ToString(right.Value["tag_name"]),
+                    Convert.ToString(left.Value["tag_name"]));
             });
             return serializer.Serialize(candidates[0].Value);
         }

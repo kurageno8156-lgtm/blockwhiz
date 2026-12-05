@@ -66,6 +66,12 @@ internal static class ReleasePaginationTests
         Assert(selected.Contains("v1.10.0"), "selects highest numeric stable version across pages");
         Assert(!selected.Contains("bedrock-dashboard"), "ignores other product tags");
 
+        string tiedVersion = ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+        {
+            return new ReleasePageResponse(Page(Release("v01.9.1", false, false), Release("v1.9.1", false, false)), null);
+        });
+        Assert(tiedVersion.Contains("\"tag_name\":\"v1.9.1\""), "uses the same ordinal tag tie-breaker when numeric versions are equal");
+
         int apiErrorCalls = 0;
         bool apiErrorPropagated = false;
         try

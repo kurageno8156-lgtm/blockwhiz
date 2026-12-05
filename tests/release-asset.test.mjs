@@ -140,5 +140,13 @@ test('selectBlockWhizRelease: bedrock が最新でも BlockWhiz リリースを�
   assert.equal(selectBlockWhizRelease(null), undefined);
 });
 
+test('selectBlockWhizRelease: 数値が同じ表記ゆれタグは序数順で決定する', () => {
+  const releases = [
+    { tag_name: 'v01.9.1', draft: false, prerelease: false },
+    { tag_name: 'v1.9.1', draft: false, prerelease: false },
+  ];
+  assert.equal(selectBlockWhizRelease(releases).tag_name, 'v1.9.1');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
