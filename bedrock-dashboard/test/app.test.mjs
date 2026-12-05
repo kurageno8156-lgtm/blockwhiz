@@ -123,19 +123,22 @@ test('ログにトークン・秘密情報が混入しない', async (t) => {
   assert.ok(!logs.includes('code='), 'auth code leaked');
 });
 
-test('設定 API は秘密情報を返さない', async (t) => {
+test('設定 API は許可キーのみ反映・内部情報を返さない', async (t) => {
   const { base } = await setup(t);
   const { cookie } = await doLoginFlow(base, null);
+  const r0 = await fetch(`${base}/api/settings`, { headers: { cookie } });
+  const j0 = await r0.json();
+  assert.ok('config' in j0 && 'dataDir' in j0);
+  assert.ok(!('rconPassword' in j0.config) && !('tokenStore' in j0.config));
+  // 未許可キーは無視される
   await fetch(`${base}/api/settings`, {
     method: 'POST',
     headers: { cookie, 'content-type': 'application/json', origin: 'http://127.0.0.1' },
-    body: JSON.stringify({ rconPassword: 'super-secret-rcon' }),
+    body: JSON.stringify({ evilKey: 'x', port: 'notaport' }),
   });
   const r = await fetch(`${base}/api/settings`, { headers: { cookie } });
   const j = await r.json();
-  assert.equal(j.config.rconPasswordSet, true);
-  assert.ok(!('rconPassword' in j.config), 'password must not be returned');
-  assert.ok(!JSON.stringify(j).includes('super-secret-rcon'), 'password leaked in response');
+  assert.ok(!('evilKey' in j.config));
 });
 
 test('BDS コマンド: 未起動時は拒否、許可外コマンドは拒否', async (t) => {

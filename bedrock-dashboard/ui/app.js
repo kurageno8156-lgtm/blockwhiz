@@ -1,4 +1,4 @@
-// Bedrock Dashboard UI logic. ja/en i18n, OIDC login, BDS/RCON dashboard.
+// Bedrock Dashboard UI logic. ja/en i18n, OIDC login, local BDS management.
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
@@ -80,17 +80,13 @@
       'tabs.dashboard': 'Dashboard', 'tabs.players': 'Players', 'tabs.logs': 'Logs', 'tabs.server': 'Server Info', 'tabs.settings': 'Settings',
       'dash.serverStatus': 'Server status', 'dash.players': 'Players', 'dash.version': 'Version',
       'dash.start': 'Start server', 'dash.stop': 'Stop server', 'dash.restart': 'Restart', 'dash.list': 'Player list',
-      'dash.remoteNote': 'When connected via remote RCON, chat logs are unavailable (BDS limitation). Player list and commands only.',
       'dash.bdsNotFound': 'BDS not found. Set the BDS folder in Settings.',
-      'dash.chatUnavailableRemote': 'Chat logs are not available over remote connections',
       'dash.cmdPlaceholder': 'Enter command (e.g. say hello)', 'dash.send': 'Send',
       'dash.rawCmdWarn': 'Raw commands require admin opt-in in settings',
       'players.title': 'Players', 'players.refresh': 'Refresh', 'players.empty': 'No player info available', 'players.ping': 'Ping',
-      'logs.title': 'Logs', 'logs.clear': 'Clear', 'logs.export': 'Export', 'logs.search': 'Search…', 'logs.filterAll': 'All', 'logs.autoScroll': 'Auto-scroll', 'logs.remoteChatNote': 'Chat is not shown for remote connections',
-      'server.title': 'Server info & settings', 'server.properties': 'server.properties', 'server.reload': 'Reload', 'server.saveProps': 'Save', 'server.backups': 'World backups', 'server.backupNow': 'Backup now', 'server.jsonEdit': 'JSON editor',
+      'logs.title': 'Logs', 'logs.clear': 'Clear', 'logs.export': 'Export', 'logs.search': 'Search…', 'logs.filterAll': 'All', 'logs.autoScroll': 'Auto-scroll', 'server.title': 'Server info & settings', 'server.properties': 'server.properties', 'server.reload': 'Reload', 'server.saveProps': 'Save', 'server.backups': 'World backups', 'server.backupNow': 'Backup now', 'server.jsonEdit': 'JSON editor',
       'settings.title': 'Settings', 'settings.bdsSection': 'BDS connection', 'settings.oidcSection': 'OIDC authentication', 'settings.appearance': 'Appearance',
       'settings.bdsDir': 'BDS folder', 'settings.bdsDirHint': 'Folder containing bedrock_server(.exe)',
-      'settings.remoteEnabled': 'Enable remote monitoring (RCON)', 'settings.rconHost': 'RCON host', 'settings.rconPort': 'RCON port', 'settings.rconPassword': 'RCON password', 'settings.rconPasswordKeep': 'Enter only to change',
       'settings.allowRaw': 'Allow raw command input (advanced)', 'settings.pollMs': 'Remote poll interval (ms)',
       'settings.issuer': 'Issuer URL', 'settings.clientId': 'Client ID', 'settings.save': 'Save', 'settings.saved': 'Saved', 'settings.logout': 'Log out',
       'settings.dataDir': 'Data folder', 'settings.about': 'About', 'settings.version': 'Version', 'settings.independent': 'Independent app — does not access BlockWhiz data.', 'settings.requiresRestart': 'Some settings apply after restart',
@@ -158,18 +154,15 @@
   function renderStatus(s) {
     const st = s.local?.status || 'unknown';
     $('#st-status').textContent = st;
-    $('#st-mode').textContent = s.mode === 'remote' ? 'RCON' : s.mode === 'local' ? 'BDS' : '—';
-    const pl = s.mode === 'remote' ? s.remote?.players : null;
-    const count = s.mode === 'remote' ? (pl?.count ?? 0) : (s.local?.playerCount ?? 0);
-    const max = s.mode === 'remote' ? (pl?.max ?? '—') : (s.local?.properties?.maxPlayers ?? '—');
+    $('#st-mode').textContent = s.mode === 'local' ? 'BDS' : '—';
+    const count = s.local?.playerCount ?? 0;
+    const max = '—';
     $('#st-players').textContent = `${count}${max !== '—' ? '/' + max : ''}`;
     $('#st-uptime').textContent = s.local?.uptimeMs ? fmtUptime(s.local.uptimeMs) : '';
     $('#st-version').textContent = s.version || '—';
     $('#st-world').textContent = s.local?.worldName || '';
-    $('#remote-note').classList.toggle('hidden', !(s.mode === 'remote'));
-    $('#remote-chat-note').classList.toggle('hidden', !(s.mode === 'remote'));
     // players table
-    const names = s.mode === 'remote' ? (pl?.players || []) : (s.local?.players || []);
+    const names = s.local?.players || [];
     renderPlayers(names);
     // props maxPlayers を statusInfo に含めていないので別途補完
   }
@@ -319,11 +312,7 @@
     if (!r.ok) return;
     state.config = r.config;
     $('#set-bdsdir').value = r.config.bdsDir || '';
-    $('#set-remote').checked = !!r.config.remoteEnabled;
-    $('#set-rconhost').value = r.config.rconHost || '';
-    $('#set-rconport').value = r.config.rconPort || '';
     $('#set-allowraw').checked = !!r.config.allowRawCommands;
-    $('#set-pollms').value = r.config.pollRemoteMs || '';
     $('#set-issuer').value = r.config.oidcIssuer || '';
     $('#set-clientid').value = r.config.oidcClientId || '';
     $('#set-lang').value = state.lang;
@@ -332,12 +321,7 @@
   $('#settings-save').addEventListener('click', async () => {
     const body = {
       bdsDir: $('#set-bdsdir').value.trim(),
-      remoteEnabled: $('#set-remote').checked,
-      rconHost: $('#set-rconhost').value.trim(),
-      rconPort: Number($('#set-rconport').value) || 19132,
-      rconPassword: $('#set-rconpass').value,
       allowRawCommands: $('#set-allowraw').checked,
-      pollRemoteMs: Number($('#set-pollms').value) || 5000,
       oidcIssuer: $('#set-issuer').value.trim(),
       oidcClientId: $('#set-clientid').value.trim(),
       lang: $('#set-lang').value,
@@ -346,7 +330,6 @@
     state.lang = body.lang;
     applyStaticStrings();
     $('#settings-msg').textContent = tt('settingsSaved');
-    $('#set-rconpass').value = '';
   });
 
   // --- boot ---

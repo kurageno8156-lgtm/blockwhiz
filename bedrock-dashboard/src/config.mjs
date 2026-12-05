@@ -1,5 +1,5 @@
 // 設定の読み書き。dataDir/config.json (mode 0600)。
-// 秘密情報（RCONパスワード等）は平文で保存するが、ファイル権限を絞る。
+// 設定ファイルは mode 0600。
 // OIDC は公開クライアント（client_secret なし）前提。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,14 +19,8 @@ export const DEFAULT_CONFIG = {
   oidcClientId: '',
   // BDS local mode
   bdsDir: path.join(os.homedir(), 'bedrock-server'),
-  // Remote monitoring via RCON (optional; password never returned by API)
-  remoteEnabled: false,
-  rconHost: '',
-  rconPort: 19132,
-  rconPassword: '',
   // Commands
   allowRawCommands: false,
-  pollRemoteMs: 5000,
   lang: 'ja',
 };
 
@@ -37,8 +31,6 @@ export function loadConfig(dataDir) {
   const cfg = { ...DEFAULT_CONFIG, ...saved };
   // 型の矯正
   cfg.port = Number(cfg.port) || DEFAULT_CONFIG.port;
-  cfg.rconPort = Number(cfg.rconPort) || DEFAULT_CONFIG.rconPort;
-  cfg.pollRemoteMs = Number(cfg.pollRemoteMs) || DEFAULT_CONFIG.pollRemoteMs;
   return { cfg, file };
 }
 
@@ -57,26 +49,19 @@ export function publicConfig(cfg) {
     oidcIssuer: cfg.oidcIssuer, oidcClientId: cfg.oidcClientId,
     oidcConfigured: !!(cfg.oidcIssuer && cfg.oidcClientId),
     bdsDir: cfg.bdsDir,
-    remoteEnabled: !!cfg.remoteEnabled,
-    rconHost: cfg.rconHost, rconPort: cfg.rconPort,
-    rconPasswordSet: !!cfg.rconPassword,
     allowRawCommands: !!cfg.allowRawCommands,
-    pollRemoteMs: cfg.pollRemoteMs,
     lang: cfg.lang,
   };
 }
 
 // 設定更新。許可キーのみ。rconPassword は空文字で「変更なし」。
 export function applyConfigPatch(cfg, patch) {
-  const allowed = ['host', 'port', 'oidcIssuer', 'oidcClientId', 'bdsDir',
-    'remoteEnabled', 'rconHost', 'rconPort', 'rconPassword',
-    'allowRawCommands', 'pollRemoteMs', 'lang'];
+  const allowed = ['host','port','oidcIssuer','oidcClientId','bdsDir','allowRawCommands','lang'];
   const next = { ...cfg };
   for (const k of allowed) {
     if (!(k in (patch || {}))) continue;
     const v = patch[k];
-    if (k === 'rconPassword' && (v === '' || v === undefined)) continue; // 空=変更なし
-    if (k === 'port' || k === 'rconPort' || k === 'pollRemoteMs') {
+    if (k === 'port') {
       next[k] = Math.max(1, Math.floor(Number(v) || 0));
     } else if (typeof DEFAULT_CONFIG[k] === 'boolean') {
       next[k] = !!v;

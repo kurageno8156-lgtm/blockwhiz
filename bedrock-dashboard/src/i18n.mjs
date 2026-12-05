@@ -14,9 +14,9 @@ const JA = {
     uptime: '稼働時間', players: 'プレイヤー', noPlayers: 'プレイヤーなし',
     start: 'サーバー起動', stop: 'サーバー停止', restart: '再起動', save: '保存', list: 'プレイヤー一覧',
     version: 'バージョン', motd: 'MOTD', world: 'ワールド', port: 'ポート', maxPlayers: '最大人数',
-    remoteNote: 'リモート RCON 接続時は BDS の仕様上チャットログを取得できません。プレイヤー一覧・コマンド送信のみ対応します。',
+    remoteNote: 'リモート監視は未対応です。標準 BDS は RCON をサポートしません（Java Edition 機能）。ローカル管理のみ対応。',
     bdsNotFound: 'BDS が見つかりません。設定で BDS フォルダーを指定してください。',
-    chatUnavailableRemote: 'リモート接続ではチャットログを取得できません',
+    chatUnavailableRemote: 'リモート監視は未対応',
     cmdPlaceholder: 'コマンドを入力（例: say こんにちは）', send: '送信',
     rawCmdWarn: '任意コマンドは管理者設定で有効化が必要です',
   },
@@ -26,7 +26,7 @@ const JA = {
   settings: {
     title: '設定', bdsSection: 'BDS 接続', oidcSection: 'OIDC 認証', appearance: '表示',
     bdsDir: 'BDS フォルダー', bdsDirHint: 'bedrock_server(.exe) があるフォルダー',
-    remoteEnabled: 'リモート監視（RCON）を有効化', rconHost: 'RCON ホスト', rconPort: 'RCON ポート', rconPassword: 'RCON パスワード', rconPasswordKeep: '変更する場合のみ入力',
+    remoteEnabled: 'リモート監視（未対応）', rconHost: '', rconPort: '', rconPassword: '', rconPasswordKeep: '',
     allowRaw: '任意コマンド入力を許可（上級者向け）', pollMs: 'リモート監視間隔(ms)',
     issuer: 'Issuer URL', clientId: 'Client ID', issuerHint: 'OIDC Discovery に対応したプロバイダーの Issuer（例: https://issuer.example.com）', clientIdHint: 'パブリッククライアント用 Client ID（シークレット不要）',
     save: '保存', saved: '保存しました', logout: 'ログアウト', loggedInAs: 'ログイン中', sessionExpires: 'セッション',
@@ -36,7 +36,7 @@ const JA = {
   errors: {
     authRequired: '認証が必要です', forbidden: '権限がありません', notFound: '見つかりません', badRequest: '不正なリクエスト',
     oidcNotConfigured: 'OIDC が設定されていません', loginFailed: 'ログインに失敗しました', sessionExpired: 'セッションの有効期限が切れました。再度ログインしてください',
-    bdsNotRunning: 'BDS が起動していません', cmdNotAllowed: 'このコマンドは許可されていません', rconFailed: 'RCON 接続に失敗しました',
+    bdsNotRunning: 'BDS が起動していません', cmdNotAllowed: 'このコマンドは許可されていません', rconFailed: 'リモート監視は未対応です',
     serverError: 'サーバーエラー', conflict: '競合', fileNotFound: 'ファイルが見つかりません',
   },
   events: {
@@ -62,9 +62,9 @@ const EN = {
     uptime: 'Uptime', players: 'Players', noPlayers: 'No players',
     start: 'Start server', stop: 'Stop server', restart: 'Restart', save: 'Save', list: 'Player list',
     version: 'Version', motd: 'MOTD', world: 'World', port: 'Port', maxPlayers: 'Max players',
-    remoteNote: 'When connected via remote RCON, chat logs are unavailable (BDS limitation). Player list and commands only.',
+    remoteNote: 'Remote monitoring is not supported. Standard BDS has no RCON (Java Edition feature). Local management only.',
     bdsNotFound: 'BDS not found. Set the BDS folder in Settings.',
-    chatUnavailableRemote: 'Chat logs are not available over remote connections',
+    chatUnavailableRemote: 'Remote monitoring not supported',
     cmdPlaceholder: 'Enter command (e.g. say hello)', send: 'Send',
     rawCmdWarn: 'Raw commands require admin opt-in in settings',
   },
@@ -74,7 +74,7 @@ const EN = {
   settings: {
     title: 'Settings', bdsSection: 'BDS connection', oidcSection: 'OIDC authentication', appearance: 'Appearance',
     bdsDir: 'BDS folder', bdsDirHint: 'Folder containing bedrock_server(.exe)',
-    remoteEnabled: 'Enable remote monitoring (RCON)', rconHost: 'RCON host', rconPort: 'RCON port', rconPassword: 'RCON password', rconPasswordKeep: 'Enter only to change',
+    remoteEnabled: 'Remote monitoring (unsupported)', rconHost: '', rconPort: '', rconPassword: '', rconPasswordKeep: '',
     allowRaw: 'Allow raw command input (advanced)', pollMs: 'Remote poll interval (ms)',
     issuer: 'Issuer URL', clientId: 'Client ID', issuerHint: 'Issuer of an OIDC-discovery provider (e.g. https://issuer.example.com)', clientIdHint: 'Public client ID (no secret required)',
     save: 'Save', saved: 'Saved', logout: 'Log out', loggedInAs: 'Signed in as', sessionExpires: 'Session',
@@ -84,7 +84,7 @@ const EN = {
   errors: {
     authRequired: 'Authentication required', forbidden: 'Forbidden', notFound: 'Not found', badRequest: 'Bad request',
     oidcNotConfigured: 'OIDC is not configured', loginFailed: 'Login failed', sessionExpired: 'Session expired. Please sign in again',
-    bdsNotRunning: 'BDS is not running', cmdNotAllowed: 'Command not allowed', rconFailed: 'RCON connection failed',
+    bdsNotRunning: 'BDS is not running', cmdNotAllowed: 'Command not allowed', rconFailed: 'Remote monitoring not supported',
     serverError: 'Server error', conflict: 'Conflict', fileNotFound: 'File not found',
   },
   events: {

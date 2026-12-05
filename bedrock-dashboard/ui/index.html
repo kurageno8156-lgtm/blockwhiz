@@ -60,7 +60,6 @@
         <button id="btn-restart" data-i18n="dash.restart">再起動</button>
         <button id="btn-list" data-i18n="dash.list">プレイヤー一覧</button>
       </div>
-      <p id="remote-note" class="note hidden" data-i18n="dash.remoteNote"></p>
       <div id="cmd-bar" class="cmd-bar">
         <input id="cmd-input" data-i18n-ph="dash.cmdPlaceholder" placeholder="コマンドを入力">
         <button id="cmd-send" class="primary" data-i18n="dash.send">送信</button>
@@ -86,7 +85,6 @@
         <button id="log-export" class="ghost" data-i18n="logs.export">エクスポート</button>
       </div>
       <div id="log-view" class="log-view"></div>
-      <p id="remote-chat-note" class="note hidden" data-i18n="logs.remoteChatNote"></p>
     </main>
 
     <!-- サーバー情報 -->
@@ -119,14 +117,8 @@
       <section><h3 data-i18n="settings.bdsSection">BDS 接続</h3>
         <label><span data-i18n="settings.bdsDir">BDS フォルダー</span><input id="set-bdsdir" type="text"></label>
         <p class="muted" data-i18n="settings.bdsDirHint">bedrock_server(.exe) があるフォルダー</p>
-        <label class="chk"><input type="checkbox" id="set-remote"> <span data-i18n="settings.remoteEnabled">リモート監視（RCON）を有効化</span></label>
-        <div class="grid2">
-          <label><span data-i18n="settings.rconHost">RCON ホスト</span><input id="set-rconhost" type="text"></label>
-          <label><span data-i18n="settings.rconPort">RCON ポート</span><input id="set-rconport" type="number"></label>
         </div>
-        <label><span data-i18n="settings.rconPassword">RCON パスワード</span><input id="set-rconpass" type="password" placeholder="••••••"><small class="muted" data-i18n="settings.rconPasswordKeep">変更する場合のみ入力</small></label>
         <label class="chk"><input type="checkbox" id="set-allowraw"> <span data-i18n="settings.allowRaw">任意コマンド入力を許可（上級者向け）</span></label>
-        <label><span data-i18n="settings.pollMs">リモート監視間隔(ms)</span><input id="set-pollms" type="number"></label>
       </section>
       <section><h3 data-i18n="settings.oidcSection">OIDC 認証</h3>
         <label><span data-i18n="settings.issuer">Issuer URL</span><input id="set-issuer" type="url"></label>

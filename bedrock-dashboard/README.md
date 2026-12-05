@@ -3,55 +3,56 @@
 Minecraft **Bedrock Edition** 専用の独立ダッシュボードアプリ。
 BlockWhiz 本体とは別アプリであり、BlockWhiz のユーザーデータ・設定には一切アクセスしません。
 
-## 機能
+## 対応範囲（重要）
 
-- **ローカル BDS 管理**: `bedrock_server` の起動/停止/再起動、stdin 経由コマンド送信、stdout/stderr のリアルタイムログ（SSE）、チャット行 `<player> msg` の検出
-- **リモート監視（RCON）**: UDP RCON で `list` 等をポーリング。プレイヤー一覧・コマンド送信に対応。**リモート接続時はチャットログを取得できません**（BDS 仕様。UI にも明記）
-- **サーバー情報**: `server.properties` 表示/編集、`allowlist.json`/`ops.json`/`permissions.json` の JSON 編集、ワールドバックアップ/復元
-- **セキュリティ**: コマンドはプリセット許可リスト制（`allowRawCommands` で自由入力を opt-in）、RCON パスワードは API に返さない、設定ファイルは 0600
-- **認証**: OIDC Authorization Code + PKCE（公開クライアント、シークレット不要）、state/nonce 検証、JWKS 署名検証、iss/aud/exp 検証、CSRF 対策、HttpOnly Cookie セッション、ログアウト（end_session 対応時）
-- **i18n**: 日本語 / English
-
-## 対応 OS
-
+### ダッシュボードアプリの対応 OS
 | OS | 状態 |
 |---|---|
-| Windows | 優先対応（NSIS インストーラー + ポータブル、electron-builder 設定済み） |
-| Linux | AppImage / deb 対応（BDS は `bedrock_server` Linux バイナリを別途配置） |
-| macOS | .dmg 対応（署名・公証は今後） |
+| Windows | 優先（NSIS + Portable、electron-builder 設定済み） |
+| Linux | AppImage / deb 設定済み |
+| macOS | dmg 設定済み（署名・公証は今後） |
 
-※ 実機での BDS 接続・UI 動作は未検証（モックテストのみ）。
+### BDS サーバー本体の対応 OS（公式 BDS の配布範囲）
+- **Windows / Linux のみ**（Mojang 公式配布）。**macOS 向け公式 BDS は存在しません**
+- そのため macOS 版ダッシュボードは「リモート/エージェント経由の監視」用途を想定。ローカル BDS 起動は Windows/Linux のみ
+- 公式 BDS が提供されない OS/CPU ではサーバー同梱・自動起動は行いません（未対応と表示）
 
-## 起動
+## BDS 接続方式（明記）
+
+### 対応: ローカル BDS 管理（同一マシン）
+- `bedrock_server`(.exe) を spawn し、stdin へコマンド送信、stdout/stderr をリアルタイムログ（SSE）表示
+- `<player> msg` 形式のチャット行を検出してチャットログに分類
+- `server.properties` 表示/編集、`allowlist.json`/`ops.json`/`permissions.json` JSON 編集
+- ワールドバックアップ/復元（zip / PowerShell Compress-Archive）
+- コマンドはプリセット許可リスト制。`allowRawCommands` 有効時のみ自由入力を許可
+
+### 非対応: リモート管理（現バージョン未実装）
+- **標準 Bedrock Dedicated Server は RCON をサポートしません**（RCON は Java Edition の機能。BDS の `server.properties` に `enable-rcon` 等は存在しない）
+- UDP RCON クライアントは BDS 非対応のため実装・提供しません
+- **将来のリモート管理案（未実装）**: サーバー側にアウトバウンド接続のみを行うエージェントを配置し、ダッシュボードへ TLS+認証付きで接続する方式。インターネットへの管理ポート公開は行わない設計とする。認証・権限・通信保護・再接続・ログ監査はこのエージェント方式で実装予定
+- リモート接続が必要な場合は現状 **未対応** として扱ってください
+
+## 認証（OIDC）
+
+- OIDC **Authorization Code + PKCE**（公開クライアント、client_secret なし）
+- state / nonce 検証、JWKS による署名・issuer・audience・expiry 検証、OIDC Discovery 対応の汎用プロバイダー
+- redirect URI は `http://127.0.0.1:<port>/auth/callback` に固定・厳格検証
+- HttpOnly + SameSite=Lax Cookie セッション、CSRF 対策（Origin/Sec-Fetch-Site）、ログアウト（end_session 対応時）
+- トークンは Electron `safeStorage`（OS キーチェーン/DPAPI）で暗号化保管。ログにトークンを出力しない
+- **注意**: 本アプリの OIDC ログインは Minecraft/Xbox アカウント認証ではありません。BDS への接続・操作権限とは無関係の、ダッシュボード自体へのアクセス認証です
+
+## 起動・テスト
 
 ```bash
 cd bedrock-dashboard
 npm install
 npm start          # http://127.0.0.1:3217
-npm test           # モック OIDC/RCON によるテスト（外部接続なし）
-npm run dist       # electron-builder で配布物作成
+npm test           # モック OIDC のみ（外部接続なし）
+npm run dist       # electron-builder
 ```
 
-Electron 版は `electron/main.mjs` がサーバーを内蔵起動し、トークンを `safeStorage`（OS キーチェーン/DPAPI）で暗号化保管します。
-
-## OIDC 設定
-
-初回起動時にログイン画面で Issuer URL と Client ID（公開クライアント）を設定します。
-プロバイダーは OIDC Discovery（`/.well-known/openid-configuration`）対応が必須。
-redirect URI は `http://127.0.0.1:<port>/auth/callback` に登録してください。
-
-## データ配置
-
-- 既定: `~/.bedrock-dashboard/`（`BEDROCK_DASHBOARD_DATA_DIR` で変更可）
-- Electron 版: `userData`（`%APPDATA%/Bedrock Dashboard` 等）
-- `config.json`（0600）: BDS パス、RCON 設定、OIDC 設定
-- `sessions.enc.json`: セッション（トークンは tokenStore で暗号化）
-- `backups/`: ワールドバックアップ
+データ: `~/.bedrock-dashboard/`（Electron は userData）。`config.json` は 0600。
 
 ## テスト
 
-`test/` はモック OIDC プロバイダーとモック RCON UDP サーバーのみを使用し、
-外部ネットワークへは一切接続しません。
-
-- OIDC 正常系 / 未設定 / 不正 state / nonce 不一致 / 署名不正 / 期限切れ / discovery issuer 不一致 / CSRF / ログへの秘密情報非混入 / 設定 API の秘密情報非返却
-- RCON ログイン・コマンド・認証失敗、プレイヤー一覧解析、コマンド許可リスト
+`test/` はモック OIDC プロバイダーのみ使用。正常系・未設定・不正 state・nonce 不一致・署名不正・期限切れ・discovery issuer 不一致・CSRF・秘密情報非混入をカバー。実 BDS・実 OIDC プロバイダー・配布バイナリは未検証。
