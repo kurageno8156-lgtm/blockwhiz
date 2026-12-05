@@ -204,15 +204,27 @@ export async function createApp(options = {}) {
         const state = sessions.beginAuth({ nonce, verifier, challenge, redirectUri, provider: auth.provider });
         let url;
         if (auth.kind === 'oauth') {
-          url = buildGithubAuthUrl(auth, { redirectUri, state, challenge });
+          // GitHub 等の OAuth2 は OIDC Discovery を行わない。
+          // ここでの失敗は設定/エンドポイント不正であり Issuer の問題ではない。
+          try {
+            url = buildGithubAuthUrl(auth, { redirectUri, state, challenge });
+          } catch (e) {
+            bds._push('error', `login start fail (oauth): ${e.message}`, 'system');
+            return loginErrorRedirect(res, 'oauthConfigFailed');
+          }
         } else {
-          const meta = await getDiscovery(auth.issuer);
-          url = buildAuthUrl(meta, { clientId: auth.clientId, redirectUri, state, nonce, challenge, scope: auth.scopes });
+          try {
+            const meta = await getDiscovery(auth.issuer);
+            url = buildAuthUrl(meta, { clientId: auth.clientId, redirectUri, state, nonce, challenge, scope: auth.scopes });
+          } catch (e) {
+            bds._push('error', `login start fail (discovery): ${e.message}`, 'system');
+            return loginErrorRedirect(res, 'discoveryFailed');
+          }
         }
         return redirect(res, url);
       } catch (e) {
         bds._push('error', `login start fail: ${e.message}`, 'system');
-        return loginErrorRedirect(res, 'discoveryFailed');
+        return loginErrorRedirect(res, 'loginFailed');
       }
     }
     if (method === 'GET' && pathname === '/auth/callback') {
