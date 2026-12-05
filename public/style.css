@@ -1430,3 +1430,52 @@ input:focus, textarea:focus, select:focus {
 .log-view, .chat-messages, .log-container {
   box-shadow: inset 0 3px 12px rgba(0, 0, 0, .35);
 }
+
+/* ============================================================
+   ブロックモチーフ統一（Bedrock Dashboard と同系統）
+   - バッジ/ピル型要素を角ばったブロック調に
+   - 設定ナビ・ステータス開閉をブロック押下風に
+   ============================================================ */
+
+/* バッジ類: 角丸ピル → 角ばったブロック */
+.badge, .app-version, .integration-status {
+  border-radius: 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .12),
+    inset 0 -2px 0 rgba(0, 0, 0, .28);
+  user-select: none;
+}
+.integration-status { border: 1px solid rgba(255, 255, 255, .12); }
+
+/* LLM バッジ: ブロックカード風 */
+.llm-badge {
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .1),
+    0 2px 0 rgba(0, 0, 0, .3);
+}
+
+/* 設定ナビ項目: 選択時に沈むブロック感 */
+.settings-nav-item {
+  border-radius: 6px;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .22);
+}
+.settings-nav-item:hover { transform: translateY(1px); }
+.settings-nav-item.is-active,
+.settings-nav-item.active,
+.settings-nav-item[aria-current="true"] {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, .16),
+    inset 0 -2px 0 rgba(0, 0, 0, .3),
+    0 2px 0 rgba(0, 0, 0, .35);
+}
+
+/* ステータスパネル開閉サマリー: ブロック見出し風 */
+.status-panel-summary {
+  border-radius: 6px;
+  user-select: none;
+}
+.status-panel-summary:hover { background: rgba(255, 255, 255, .04); }
+
+/* 詳細度の高い角丸指定をブロック調へ揃える（パネル系のみ） */
+.settings-dialog, .voice-panel { border-radius: 10px; }
