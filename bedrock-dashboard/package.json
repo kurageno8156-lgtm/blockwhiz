@@ -39,10 +39,10 @@
         "nsis",
         "portable"
       ],
-      "artifactName": "BedrockDashboard-Setup-${version}-win-${arch}.${ext}",
-      "portable": {
-        "artifactName": "BedrockDashboard-${version}-win-${arch}-portable.${ext}"
-      }
+      "artifactName": "BedrockDashboard-Setup-${version}-win-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "BedrockDashboard-${version}-win-${arch}-portable.${ext}"
     },
     "nsis": {
       "oneClick": false,
