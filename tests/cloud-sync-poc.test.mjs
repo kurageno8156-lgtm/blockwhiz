@@ -17,6 +17,7 @@ const {
 async function startMockCloudServer() {
   const users = new Map([
     ['mock-user@example.invalid', { password: 'mock-password-only', userId: 'u-mock-1' }],
+    ['mock-user-b@example.invalid', { password: 'mock-password-b', userId: 'u-mock-2' }],
   ]);
   const tokens = new Map(); // token -> userId
   const store = new Map();  // userId -> { revision, updatedAt, deviceId, settings }
@@ -171,4 +172,103 @@ test('クラウド同期PoC: 仮ログイン・保存/取得・2端末同期・�
   assert.equal(offlinePush.ok, false);
   assert.equal(offlinePush.offline, true);
   assert.equal(localA.mcPort, 25565);
+});
+
+test('クラウド同期PoC: revision競合時にサーバー・ローカル双方のデータが消失しない', async (t) => {
+  const mock = await startMockCloudServer();
+  t.after(() => mock.close());
+
+  const loginRes = await fetch(`${mock.baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'mock-user@example.invalid', password: 'mock-password-only' }),
+  });
+  const { accessToken } = await loginRes.json();
+  const transport = makeTransport(mock.baseUrl);
+  const getAccessToken = async () => accessToken;
+
+  const clientA = createCloudSyncClient({ deviceId: 'dev-A', transport, getAccessToken });
+  const clientB = createCloudSyncClient({ deviceId: 'dev-B', transport, getAccessToken });
+
+  // 初期設定 (rev 1)
+  await clientA.push({ mcPort: 25565, provider: 'gemini', model: 'gemini-2.5-flash', animationsEnabled: true }, null);
+
+  // 端末Aが先に更新 (rev 1 -> rev 2): provider / model を変更
+  const resA = await clientA.push({
+    mcPort: 25565,
+    provider: 'groq',
+    model: 'llama-3.3-70b',
+    animationsEnabled: true,
+    mcHost: 'secret.example.invalid',
+    rconPassword: 'SECRET_RCON_PASSWORD',
+    refreshToken: 'SECRET_REFRESH_TOKEN',
+  }, 1);
+  assert.equal(resA.ok, true);
+  assert.equal(resA.doc?.revision, 2);
+  // サーバー接続先や秘密情報は同期されない
+  assert.equal('mcHost' in (resA.doc?.settings || {}), false);
+  assert.equal('rconPassword' in (resA.doc?.settings || {}), false);
+  assert.equal('refreshToken' in (resA.doc?.settings || {}), false);
+
+  // 端末Bが古い rev 1 のままローカル変更 (reducedMotion=true) を push → 競合検出
+  const localB = { mcPort: 25565, provider: 'gemini', model: 'gemini-2.5-flash', animationsEnabled: true, reducedMotion: true };
+  const conflictRes = await clientB.push(localB, 1);
+  assert.equal(conflictRes.ok, false);
+  assert.equal(conflictRes.conflict, true);
+  assert.equal(conflictRes.doc?.revision, 2);
+
+  // サーバー側データ(rev 2)は上書き・消失していないこと
+  const serverLatest = await clientA.pull();
+  assert.equal(serverLatest.doc?.revision, 2);
+  assert.equal(serverLatest.doc?.settings.provider, 'groq');
+  assert.equal(serverLatest.doc?.settings.model, 'llama-3.3-70b');
+
+  // 端末Bのローカル未同期変更(reducedMotion=true)も破壊されず保持されていること
+  assert.equal(localB.reducedMotion, true);
+
+  // サーバー最新設定を取り込んだ上で端末Bの変更を合成し、baseRevision=2 で再送できること
+  const merged = mergeRemoteSettings(localB, conflictRes.doc?.settings);
+  merged.reducedMotion = true;
+  const resolvedRes = await clientB.push(merged, conflictRes.doc?.revision ?? 2);
+  assert.equal(resolvedRes.ok, true);
+  assert.equal(resolvedRes.doc?.revision, 3);
+  assert.equal(resolvedRes.doc?.settings.provider, 'groq');
+  assert.equal(resolvedRes.doc?.settings.reducedMotion, true);
+});
+
+test('クラウド同期PoC: ユーザーAとユーザーBで設定が完全に分離されている', async (t) => {
+  const mock = await startMockCloudServer();
+  t.after(() => mock.close());
+
+  const login = async (email, password) => {
+    const res = await fetch(`${mock.baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    return (await res.json()).accessToken;
+  };
+  const tokenA = await login('mock-user@example.invalid', 'mock-password-only');
+  const tokenB = await login('mock-user-b@example.invalid', 'mock-password-b');
+  const transport = makeTransport(mock.baseUrl);
+
+  const clientA = createCloudSyncClient({ deviceId: 'uA-dev', transport, getAccessToken: async () => tokenA });
+  const clientB = createCloudSyncClient({ deviceId: 'uB-dev', transport, getAccessToken: async () => tokenB });
+
+  // ユーザーAが設定を保存
+  const saveA = await clientA.push({ mcPort: 25565, username: 'PlayerA' }, null);
+  assert.equal(saveA.ok, true);
+
+  // ユーザーBが取得してもユーザーAの設定は見えない（未作成扱い）
+  const pullB = await clientB.pull();
+  assert.equal(pullB.ok, true);
+  assert.equal(pullB.doc, null);
+
+  // ユーザーBが保存してもユーザーAの設定は上書きされない
+  const saveB = await clientB.push({ mcPort: 25577, username: 'PlayerB' }, null);
+  assert.equal(saveB.ok, true);
+
+  const pullAAfter = await clientA.pull();
+  assert.equal(pullAAfter.doc?.settings.username, 'PlayerA');
+  assert.equal(pullAAfter.doc?.settings.mcPort, 25565);
 });
