@@ -34,7 +34,10 @@ async function boot() {
       ? createFileSecretStore(tokenStore, dataDir)
       : createUnavailableSecretStore(),
     appVersion: app.getVersion(),
-    persistSessions: true,
+    // セッションには IdP の refresh_token 等の bearer 資格情報が含まれる。
+    // OS 暗号化が使えない場合は永続化せずメモリのみに留める（再起動で再ログイン）。
+    // ローカル AES 鍵と暗号文が同居する弱い保護で資格情報を残さないためのフェイルクローズ。
+    persistSessions: encryptionAvailable,
   });
   const { port } = await serverApp.listen();
   win = new BrowserWindow({

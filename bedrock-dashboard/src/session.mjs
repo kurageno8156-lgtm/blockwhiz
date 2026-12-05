@@ -23,8 +23,14 @@ export class SessionStore {
       for (const [sid, s] of Object.entries(raw.sessions || {})) {
         if (!this.tokenStore) continue; // 永続化は tokenStore 必須
         try {
-          const tokens = this.tokenStore.decrypt(JSON.parse(s.enc));
-          this.sessions.set(sid, { ...s, tokens, enc: undefined });
+          const dec = JSON.parse(this.tokenStore.decrypt(JSON.parse(s.enc)));
+          if (dec && typeof dec === 'object' && 'claims' in dec) {
+            // 新形式: claims+tokens をまとめて暗号化
+            this.sessions.set(sid, { ...s, claims: dec.claims ?? s.claims, tokens: dec.tokens || {}, enc: undefined });
+          } else {
+            // 旧形式: enc は tokens のみ、claims は平文フィールド（既存データを保持）
+            this.sessions.set(sid, { ...s, tokens: dec, enc: undefined });
+          }
         } catch (_) { /* 復号失敗は破棄 */ }
       }
     } catch (_) { /* first run */ }
@@ -35,7 +41,12 @@ export class SessionStore {
     try {
       const sessions = {};
       for (const [sid, s] of this.sessions) {
-        sessions[sid] = { ...s, tokens: undefined, enc: JSON.stringify(this.tokenStore.encrypt(JSON.stringify(s.tokens || {}))) };
+        // claims(PII) と tokens(bearer資格情報) をまとめて暗号化し、
+        // ファイルには sid/期限などの非機密メタデータのみ残す
+        sessions[sid] = {
+          ...s, claims: undefined, tokens: undefined,
+          enc: JSON.stringify(this.tokenStore.encrypt(JSON.stringify({ claims: s.claims, tokens: s.tokens || {} }))),
+        };
       }
       fs.mkdirSync(path.dirname(this.persistFile), { recursive: true });
       const tmp = this.persistFile + '.tmp';
