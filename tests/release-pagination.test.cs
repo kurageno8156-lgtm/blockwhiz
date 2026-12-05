@@ -70,6 +70,10 @@ internal static class ReleasePaginationTests
         string multipleRelations = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"prev next\"";
         Assert(ReleasePagination.GetNextPageUri(multipleRelations, Repository, 1) != null, "recognizes next among multiple relation tokens");
         Assert(ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"prev\"", Repository, 1) == null, "ignores non-next links");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("not-a-link; rel=\"next\"", Repository, 1);
+        }, "rejects malformed Link header entries instead of stopping early");
 
         ThrowsInvalidData(delegate
         {

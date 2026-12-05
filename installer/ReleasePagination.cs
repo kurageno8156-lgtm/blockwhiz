@@ -85,14 +85,16 @@ namespace CraftMateRelease
         {
             if (String.IsNullOrEmpty(linkHeader)) return null;
             string[] links = SplitLinkHeader(linkHeader);
+            Uri nextPage = null;
             foreach (string link in links)
             {
                 Match match = Regex.Match(link, "^\\s*<([^>]+)>\\s*(.*)$");
-                if (!match.Success) continue;
+                if (!match.Success) throw new InvalidDataException("GitHub Link header was malformed.");
                 Match relMatch = Regex.Match(match.Groups[2].Value,
                     "(?:^|;)\\s*rel\\s*=\\s*(?:\"([^\"]+)\"|([^;\\s]+))", RegexOptions.IgnoreCase);
+                if (!relMatch.Success) throw new InvalidDataException("GitHub Link relation was malformed.");
                 string relationValue = relMatch.Groups[1].Success ? relMatch.Groups[1].Value : relMatch.Groups[2].Value;
-                if (!relMatch.Success || !HasRelation(relationValue, "next")) continue;
+                if (!HasRelation(relationValue, "next")) continue;
 
                 Uri next;
                 if (!Uri.TryCreate(match.Groups[1].Value, UriKind.Absolute, out next) ||
@@ -106,9 +108,11 @@ namespace CraftMateRelease
                 int page;
                 if (!TryReadPaginationQuery(next.Query, out perPage, out page) || perPage != PageSize || page != currentPage + 1)
                     throw new InvalidDataException("GitHub pagination link had invalid page parameters.");
-                return next;
+                if (nextPage != null && !Uri.Compare(nextPage, next, UriComponents.AbsoluteUri, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase).Equals(0))
+                    throw new InvalidDataException("GitHub Link header contained conflicting next pages.");
+                nextPage = next;
             }
-            return null;
+            return nextPage;
         }
 
         private static ReleasePageResponse FetchHttpPage(Uri uri, string userAgent)
