@@ -136,6 +136,49 @@ cp auth-server.json "$STAGE"/ 2>/dev/null || true
 # デスクトップ登録用アイコン（electron/icon.png = app.ico 由来 256x256）
 cp electron/icon.png "$STAGE/craftmate.png" 2>/dev/null || true
 
+# Windows のみ: 画面共有ビューア CraftMate_ScreenViewer.exe を同梱する。
+# webServer の /api/launch-screen-viewer は installationPath()
+# (= payload ルート) と %LOCALAPPDATA%\Programs\CraftMate を探すため、
+# payload 直下に置けば Electron 版・ポータブル版・tarball 版すべてで動く。
+if [ "$OS" = "win32" ]; then
+  SCREENVIEWER=""
+  for candidate in \
+    "${CRAFTMATE_SCREENVIEWER:-}" \
+    "release-artifacts/CraftMate_ScreenViewer.exe" \
+    "installer/CraftMate_ScreenViewer.exe"; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ]; then SCREENVIEWER="$candidate"; break; fi
+  done
+  if [ -z "$SCREENVIEWER" ] && [ -f installer/ScreenViewer.cs ]; then
+    # CI では Build-Release.ps1 が先に release-artifacts/ へ出力するが、
+    # ローカルビルド用に csc.exe があれば直接コンパイルも試みる。
+    CSC="$WINDIR/Microsoft.NET/Framework/v4.0.30319/csc.exe"
+    [ -f "$CSC" ] || CSC="/c/Windows/Microsoft.NET/Framework/v4.0.30319/csc.exe"
+    if [ -f "$CSC" ]; then
+      # csc.exe は /opt 形式と -opt 形式の両方を受け付ける。
+      # Git Bash のパス変換・非ASCIIパス問題を避けるため、
+      # ソースを一時ディレクトリへコピーし Windows パスで出力する。
+      echo "==> Compiling CraftMate_ScreenViewer.exe with csc.exe"
+      CSC_TMP="$(mktemp -d)"
+      cp installer/ScreenViewer.cs "$CSC_TMP/ScreenViewer.cs"
+      OUT_WIN="$(cygpath -w "$STAGE/CraftMate_ScreenViewer.exe" 2>/dev/null || echo "$STAGE/CraftMate_ScreenViewer.exe")"
+      SRC_WIN="$(cygpath -w "$CSC_TMP/ScreenViewer.cs" 2>/dev/null || echo "$CSC_TMP/ScreenViewer.cs")"
+      "$CSC" -nologo -target:winexe "-out:$OUT_WIN" \
+        -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Web.Extensions.dll \
+        "$SRC_WIN" || true
+      rm -rf "$CSC_TMP"
+      [ -f "$STAGE/CraftMate_ScreenViewer.exe" ] && SCREENVIEWER="$STAGE/CraftMate_ScreenViewer.exe"
+    fi
+  fi
+  if [ -n "$SCREENVIEWER" ] && [ "$SCREENVIEWER" != "$STAGE/CraftMate_ScreenViewer.exe" ]; then
+    cp "$SCREENVIEWER" "$STAGE/CraftMate_ScreenViewer.exe"
+  fi
+  if [ -f "$STAGE/CraftMate_ScreenViewer.exe" ]; then
+    echo "==> Bundled CraftMate_ScreenViewer.exe"
+  else
+    echo "WARNING: CraftMate_ScreenViewer.exe not found; screen sharing will be unavailable in this build."
+  fi
+fi
+
 cat > "$STAGE/start.sh" <<'EOF'
 #!/usr/bin/env bash
 # CraftMate 起動スクリプト — 同梱の Node.js を優先、無ければ PATH の node を使用

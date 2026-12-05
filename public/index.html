@@ -67,10 +67,39 @@
           <button class="quick-btn" data-cmd="ストップ" data-cmd-ja="ストップ" data-cmd-en="Stop">🛑 <span data-i18n="quickStop">Stop</span></button>
         </div>
         <div id="attachment-bar" class="attachment-bar" hidden></div>
-        <div id="recording-bar" class="recording-bar" hidden>
-          <span class="rec-dot"></span><span id="rec-timer">0:00</span>
-          <button type="button" id="btn-rec-cancel" class="btn-rec-cancel" data-i18n="voiceCancel">キャンセル</button>
-          <button type="button" id="btn-rec-stop" class="btn-rec-stop" data-i18n="voiceStop">停止</button>
+        <div id="send-status" class="send-status" hidden></div>
+        <div id="voice-modal" class="voice-modal" hidden>
+          <div class="voice-panel" role="dialog" aria-modal="true" aria-labelledby="voice-title">
+            <div class="voice-head">
+              <span id="voice-title" data-i18n="voiceTitle">音声メッセージ</span>
+              <button type="button" id="btn-voice-close" class="voice-close" aria-label="Close">×</button>
+            </div>
+            <p id="voice-perm" class="voice-perm muted"></p>
+            <div id="voice-idle" class="voice-state">
+              <p class="voice-hint muted" data-i18n="voiceIdleHint">録音は「録音開始」を押したときだけ始まります。</p>
+              <button type="button" id="btn-voice-start" class="primary" data-i18n="voiceStart">録音開始</button>
+            </div>
+            <div id="voice-recording" class="voice-state" hidden>
+              <div class="voice-rec-row">
+                <span class="rec-dot"></span><span id="rec-timer">0:00</span>
+                <span class="voice-rec-label" data-i18n="voiceRecording">録音中…</span>
+              </div>
+              <div class="voice-actions">
+                <button type="button" id="btn-rec-stop" class="primary" data-i18n="voiceStop">停止</button>
+                <button type="button" id="btn-rec-cancel" data-i18n="voiceCancel">キャンセル</button>
+              </div>
+            </div>
+            <div id="voice-review" class="voice-state" hidden>
+              <audio id="voice-preview" controls></audio>
+              <div id="voice-meta" class="voice-meta"></div>
+              <div class="voice-actions">
+                <button type="button" id="btn-voice-attach" class="primary" data-i18n="voiceAttach">音声を添付</button>
+                <button type="button" id="btn-voice-transcribe" data-i18n="voiceTranscribe">文字起こし</button>
+                <button type="button" id="btn-voice-discard" class="danger-text" data-i18n="voiceDiscard">破棄</button>
+              </div>
+            </div>
+            <p id="voice-msg" class="voice-msg muted" role="status"></p>
+          </div>
         </div>
         <form id="command-form" class="command-form">
           <input type="file" id="file-input" hidden multiple

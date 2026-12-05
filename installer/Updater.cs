@@ -337,7 +337,35 @@ namespace CraftMateUpdater
                 return UpdateOutcome.Declined;
             }
 
-            string downloadUrl = FindPayloadUrl(release);
+            UpdateAsset asset = FindUpdateAsset(release);
+            if (asset.IsInstaller)
+            {
+                // 現行リリースは app_payload.zip を同梱しない。
+                // 公式 NSIS インストーラー（BlockWhiz-Setup-*-win-x64.exe）を
+                // ダウンロードして起動し、新バージョンのインストールをユーザーに委ねる。
+                // ユーザーデータは %LOCALAPPDATA%\CraftMate に保存されているため保持される。
+                string installerWorkDir = Path.Combine(Path.GetTempPath(), "CraftMateUpdate-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(installerWorkDir);
+                string installerPath = Path.Combine(installerWorkDir, "BlockWhiz-Setup.exe");
+                DownloadInstaller(worker, asset.Url, installerPath);
+                StopAllRunningCraftMate(worker);
+                WaitForPortReleased(worker, 3000);
+                Report(worker, 70, "新しいバージョンのインストーラーを起動しています...");
+                try
+                {
+                    Process.Start(new ProcessStartInfo(installerPath) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    throw new IOException("インストーラーを起動できませんでした: " + ex.Message +
+                        " 保存先: " + installerPath);
+                }
+                Report(worker, 100, "新しいバージョンのインストーラーを起動しました。" +
+                    "インストールが完了したら BlockWhiz を起動してください。");
+                return UpdateOutcome.Updated;
+            }
+
+            string downloadUrl = asset.Url;
             string workDirectory = Path.Combine(Path.GetTempPath(), "CraftMateUpdate-" + Guid.NewGuid().ToString("N"));
             string archivePath = Path.Combine(workDirectory, "app_payload.zip");
             string stageDirectory = Path.Combine(workDirectory, "stage");
@@ -500,23 +528,55 @@ namespace CraftMateUpdater
             return value;
         }
 
-        private static string FindPayloadUrl(Dictionary<string, object> release)
+        private sealed class UpdateAsset
+        {
+            public string Url;
+            public string Name;
+            public bool IsInstaller;
+        }
+
+        /// <summary>
+        /// リリースアセットから更新パッケージを選択する。
+        /// 優先順位:
+        /// 1. app_payload.zip … 旧 CraftMate レイアウト向けのファイル置換用 ZIP
+        ///    （旧リリースにのみ存在。ファイル単位で安全に上書きできる）
+        /// 2. BlockWhiz-Setup-*-win-x64.exe … 現行リリースの公式 NSIS インストーラー
+        ///    （ダウンロードして起動し、ユーザーに新バージョンをインストールさせる）
+        /// どちらも無い場合は InvalidDataException（手動更新への案内を含む）。
+        /// </summary>
+        private static UpdateAsset FindUpdateAsset(Dictionary<string, object> release)
         {
             object[] assets = release.ContainsKey("assets") ? release["assets"] as object[] : null;
             if (assets == null) throw new InvalidDataException("GitHub リリースにアセットがありません。");
+            UpdateAsset payload = null;
+            UpdateAsset installer = null;
             foreach (object assetObject in assets)
             {
                 Dictionary<string, object> asset = assetObject as Dictionary<string, object>;
-                if (asset == null || !asset.ContainsKey("name") || Convert.ToString(asset["name"]) != "app_payload.zip") continue;
-                string url = Convert.ToString(asset["browser_download_url"]);
+                if (asset == null || !asset.ContainsKey("name")) continue;
+                string name = Convert.ToString(asset["name"]);
+                string url = asset.ContainsKey("browser_download_url") ? Convert.ToString(asset["browser_download_url"]) : null;
+                if (String.IsNullOrEmpty(url)) continue;
                 Uri parsed;
                 if (!Uri.TryCreate(url, UriKind.Absolute, out parsed) || parsed.Scheme != Uri.UriSchemeHttps ||
                     !String.Equals(parsed.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
                     !parsed.AbsolutePath.Contains("/releases/download/"))
-                    throw new InvalidDataException("更新パッケージ URL が信頼できません。");
-                return url;
+                    continue; // 信頼できない URL のアセットは候補から除外
+                if (String.Equals(name, "app_payload.zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    payload = new UpdateAsset { Url = url, Name = name, IsInstaller = false };
+                }
+                else if (name.StartsWith("BlockWhiz-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                         name.EndsWith("-win-x64.exe", StringComparison.OrdinalIgnoreCase) && installer == null)
+                {
+                    installer = new UpdateAsset { Url = url, Name = name, IsInstaller = true };
+                }
             }
-            throw new InvalidDataException("GitHub リリースに app_payload.zip がありません。");
+            if (payload != null) return payload;
+            if (installer != null) return installer;
+            throw new InvalidDataException(
+                "このリリースには自動更新用のパッケージがありません。" +
+                "https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest から手動で更新してください。");
         }
 
         private void DownloadPayload(BackgroundWorker worker, string url, string destination)
@@ -557,6 +617,50 @@ namespace CraftMateUpdater
                     throw new InvalidDataException("ダウンロードしたファイルは有効な ZIP ではありません。");
             }
             Report(worker, 54, "ダウンロードが完了しました。ZIP を解凍しています...");
+        }
+
+        /// <summary>
+        /// 公式インストーラー（PE 実行ファイル）をダウンロードする。
+        /// MZ シグネチャで検証し、壊れた/HTMLエラーページのダウンロードを弾く。
+        /// </summary>
+        private void DownloadInstaller(BackgroundWorker worker, string url, string destination)
+        {
+            Report(worker, 10, "GitHub から新しいバージョンのインストーラーをダウンロードしています...");
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = "CraftMate-Updater";
+            request.Timeout = 600000;
+            request.ReadWriteTimeout = 120000;
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (Stream input = response.GetResponseStream())
+            using (FileStream output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                long total = response.ContentLength;
+                if (total > MaximumArchiveBytes) throw new InvalidDataException("更新インストーラーが上限サイズを超えています。");
+                byte[] buffer = new byte[65536];
+                long received = 0;
+                int read;
+                int lastPercent = -1;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    received += read;
+                    if (received > MaximumArchiveBytes) throw new InvalidDataException("更新インストーラーが上限サイズを超えています。");
+                    output.Write(buffer, 0, read);
+                    int percent = total > 0 ? (int)(received * 100 / total) : 0;
+                    if (percent >= lastPercent + 5)
+                    {
+                        lastPercent = percent;
+                        Report(worker, 10 + (int)(percent * 0.42), "ダウンロード中... " + percent + "%");
+                    }
+                }
+            }
+            byte[] signature = new byte[2];
+            using (FileStream file = File.OpenRead(destination))
+            {
+                if (file.Read(signature, 0, signature.Length) != signature.Length ||
+                    !(signature[0] == 0x4D && signature[1] == 0x5A))
+                    throw new InvalidDataException("ダウンロードしたファイルは有効な実行ファイルではありません。");
+            }
+            Report(worker, 54, "インストーラーのダウンロードが完了しました。");
         }
 
         private void ExtractSafely(string archivePath, string stageDirectory, BackgroundWorker worker)

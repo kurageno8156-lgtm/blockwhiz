@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld('craftmateInstaller', {
   launch: () => ipcRenderer.invoke('craftmate:launch'),
 });
 
+contextBridge.exposeInMainWorld('craftmateBoot', {
+  retry: () => ipcRenderer.invoke('craftmate:boot-retry'),
+});
+
 contextBridge.exposeInMainWorld('craftmateUpdate', {
   apply: (opts) => ipcRenderer.invoke('craftmate:update:apply', opts),
   cancel: () => ipcRenderer.invoke('craftmate:update:cancel'),

@@ -361,6 +361,7 @@ namespace CraftMateSetup
     public class InstallerForm : Form
     {
         private string _lang;
+        private string _latestReleaseJson;
         private Label _lblTitle, _lblPath, _lblStatus, _lblUpdate, _lblRecommendation;
         private TextBox _txtPath, _txtLog;
         private Button _btnBrowse, _btnInstall;
@@ -370,7 +371,8 @@ namespace CraftMateSetup
 
         private const string CurrentVersion = "1.6.3";
         private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases/latest";
-        private const string DownloadUrl = "https://github.com/kurageno8156-lgtm/blockwhiz/releases/download/v1.6.3/app_payload.zip";
+        // ダウンロード URL は固定しない。リリース構成が変わっても
+        // 最新リリースのアセットから実行時に解決する（app_payload.zip 廃止済み）。
 
         public InstallerForm(string lang)
         {
@@ -527,6 +529,7 @@ namespace CraftMateSetup
                 using (StreamReader reader = new StreamReader(res.GetResponseStream()))
                 {
                     string json = reader.ReadToEnd();
+                    _latestReleaseJson = json;
                     // 簡易パース（tag_name を探す）
                     int idx = json.IndexOf("\"tag_name\":\"");
                     if (idx >= 0)
@@ -562,6 +565,145 @@ namespace CraftMateSetup
             ThreadPool.QueueUserWorkItem(delegate { DoInstall(); });
         }
 
+        /// <summary>
+        /// 最新リリース JSON からアセットのダウンロード URL を解決する。
+        /// exactName が指定された場合は完全一致、suffixMatch が指定された場合は
+        /// 「BlockWhiz-Setup-」で始まり suffixMatch で終わる名前に一致させる。
+        /// 返り値は https://github.com/.../releases/download/... の URL。
+        /// 見つからない場合は null。
+        /// </summary>
+        private string ResolveLatestAssetUrl(string exactName, string suffixMatch)
+        {
+            string json = _latestReleaseJson;
+            if (string.IsNullOrEmpty(json))
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
+                    req.UserAgent = "CraftMateSetup";
+                    req.Timeout = 30000;
+                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader reader = new StreamReader(res.GetResponseStream()))
+                    {
+                        json = reader.ReadToEnd();
+                    }
+                }
+                catch { return null; }
+            }
+            if (string.IsNullOrEmpty(json)) return null;
+
+            const string nameMarker = "\"name\":\"";
+            const string urlMarker = "\"browser_download_url\":\"";
+            int pos = 0;
+            while (true)
+            {
+                int nameIdx = json.IndexOf(nameMarker, pos, StringComparison.Ordinal);
+                if (nameIdx < 0) return null;
+                int nameStart = nameIdx + nameMarker.Length;
+                int nameEnd = json.IndexOf('"', nameStart);
+                if (nameEnd < 0) return null;
+                string assetName = json.Substring(nameStart, nameEnd - nameStart);
+                int nextName = json.IndexOf(nameMarker, nameEnd, StringComparison.Ordinal);
+                int urlIdx = json.IndexOf(urlMarker, nameEnd, StringComparison.Ordinal);
+                if (urlIdx >= 0 && (nextName < 0 || urlIdx < nextName))
+                {
+                    bool match = exactName != null
+                        ? string.Equals(assetName, exactName, StringComparison.OrdinalIgnoreCase)
+                        : assetName.StartsWith("BlockWhiz-Setup-", StringComparison.OrdinalIgnoreCase) &&
+                          assetName.EndsWith(suffixMatch, StringComparison.OrdinalIgnoreCase);
+                    if (match)
+                    {
+                        int urlStart = urlIdx + urlMarker.Length;
+                        int urlEnd = json.IndexOf('"', urlStart);
+                        if (urlEnd < 0) return null;
+                        string url = json.Substring(urlStart, urlEnd - urlStart);
+                        if (url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
+                            url.IndexOf("/releases/download/", StringComparison.OrdinalIgnoreCase) >= 0)
+                            return url;
+                    }
+                }
+                pos = nameEnd;
+            }
+        }
+
+        /// <summary>
+        /// 現行リリースには app_payload.zip が存在しないため、
+        /// 公式 NSIS インストーラー（BlockWhiz-Setup-*-win-x64.exe）を
+        /// ダウンロードして起動し、新バージョンのインストールをユーザーに委ねる。
+        /// </summary>
+        private void HandoffToOfficialInstaller(string installerUrl)
+        {
+            string installerPath = Path.Combine(Path.GetTempPath(),
+                "BlockWhiz-Setup-" + Guid.NewGuid().ToString("N") + ".exe");
+            Invoke(new Action(delegate { _txtLog.AppendText(UITexts.Get(_lang, "Downloading") + " (installer)\r\n"); }));
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(installerUrl);
+            req.UserAgent = "CraftMateSetup";
+            req.Timeout = 600000;
+            req.ReadWriteTimeout = 120000;
+            using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+            using (Stream s = res.GetResponseStream())
+            using (FileStream fs = new FileStream(installerPath, FileMode.Create, FileAccess.Write))
+            {
+                byte[] buf = new byte[65536];
+                int len;
+                long total = res.ContentLength;
+                long received = 0;
+                int lastPct = -1;
+                while ((len = s.Read(buf, 0, buf.Length)) > 0)
+                {
+                    fs.Write(buf, 0, len);
+                    received += len;
+                    if (total > 0)
+                    {
+                        int pct = (int)(received * 100 / total);
+                        if (pct >= lastPct + 5)
+                        {
+                            lastPct = pct;
+                            Invoke(new Action(delegate {
+                                _progressBar.Value = Math.Min(99, pct);
+                                _txtLog.AppendText("  " + pct + "%\r\n");
+                            }));
+                        }
+                    }
+                }
+            }
+            // PE 実行ファイル（MZ シグネチャ）であることを検証
+            using (FileStream fs = File.OpenRead(installerPath))
+            {
+                int b0 = fs.ReadByte(), b1 = fs.ReadByte();
+                if (b0 != 'M' || b1 != 'Z')
+                {
+                    try { File.Delete(installerPath); } catch { }
+                    throw new InvalidDataException("ダウンロードしたインストーラーが不正です。");
+                }
+            }
+            Invoke(new Action(delegate {
+                _lblStatus.Text = _lang == "ja" ? "インストーラーを起動しています..." : "Launching installer...";
+                _progressBar.Value = 100;
+                _txtLog.AppendText(">>> " + (_lang == "ja"
+                    ? "新しいバージョンのインストーラーを起動します。"
+                    : "Launching the new version installer.") + "\r\n");
+            }));
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installerPath)
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                throw new IOException("インストーラーを起動できませんでした: " + ex.Message +
+                    " (" + installerPath + ")");
+            }
+            Invoke(new Action(delegate {
+                _lblStatus.Text = _lang == "ja" ? "インストール完了" : "Installation Complete";
+                _txtLog.AppendText(">>> " + (_lang == "ja"
+                    ? "新しいバージョンのインストーラーが起動しました。インストール完了後に BlockWhiz を起動してください。このウィンドウは閉じて構いません。"
+                    : "The new version installer has been launched. Start BlockWhiz after installation completes. You can close this window.") + "\r\n");
+            }));
+        }
+
         private void DoInstall()
         {
             try
@@ -577,11 +719,35 @@ namespace CraftMateSetup
                     ? installRoot
                     : Path.Combine(installRoot, "CraftMate");
                 Directory.CreateDirectory(target);
+
+                // 最新リリースのアセットからダウンロード対象を解決する。
+                // 1) app_payload.zip … 旧レイアウト向け ZIP（旧リリースのみ存在）
+                // 2) BlockWhiz-Setup-*-win-x64.exe … 現行リリースの公式インストーラー
+                //    （ダウンロードして起動し、新バージョンのインストールを委ねる）
+                // どちらも無い場合は分かりやすいエラーで手動更新へ誘導する。
+                string payloadUrl = ResolveLatestAssetUrl("app_payload.zip", null);
+                if (payloadUrl == null)
+                {
+                    string installerUrl = ResolveLatestAssetUrl(null, "-win-x64.exe");
+                    if (installerUrl != null)
+                    {
+                        HandoffToOfficialInstaller(installerUrl);
+                        return;
+                    }
+                    Invoke(new Action(delegate {
+                        _lblStatus.Text = _lang == "ja" ? "エラー" : "Error";
+                        _txtLog.AppendText(">>> " + (_lang == "ja"
+                            ? "このリリースには自動インストール用パッケージがありません。https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest から手動でインストールしてください。"
+                            : "This release has no automatic install package. Please install manually from https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest") + "\r\n");
+                    }));
+                    return;
+                }
+
                 string tempZip = Path.GetTempFileName();
 
                 Invoke(new Action(delegate { _txtLog.AppendText(UITexts.Get(_lang, "Downloading") + "\r\n"); }));
 
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(DownloadUrl);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(payloadUrl);
                 req.UserAgent = "CraftMateSetup";
                 using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
                 using (Stream s = res.GetResponseStream())
