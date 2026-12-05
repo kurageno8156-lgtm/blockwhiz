@@ -136,5 +136,23 @@ test('selectBlockWhizRelease: bedrock が最新でも BlockWhiz リリースを�
   assert.equal(selectBlockWhizRelease(null), undefined);
 });
 
+test('selectBlockWhizRelease: bedrock-dashboard / RC / draft / prerelease 混在時に安定版 vX.Y.Z のみを選ぶ', () => {
+  const mixed = [
+    { tag_name: 'bedrock-dashboard-v0.2.0', draft: false, prerelease: false },
+    { tag_name: 'v1.9.3', draft: true, prerelease: false },       // draft は必ず除外
+    { tag_name: 'v1.9.2', draft: false, prerelease: true },       // prerelease は必ず除外
+    { tag_name: 'v1.9.2-rc.1', draft: false, prerelease: false }, // RC 版は除外
+    { tag_name: '1.9.2', draft: false, prerelease: false },       // v 接頭辞なしは除外
+    { tag_name: 'v1.9.1', draft: false, prerelease: false },      // 唯一の適格安定版
+    { tag_name: 'v1.9.0', draft: false, prerelease: false },
+  ];
+  const chosen = selectBlockWhizRelease(mixed);
+  assert.equal(chosen?.tag_name, 'v1.9.1');
+
+  // 適格な安定版が1件もない場合は undefined
+  const noStable = mixed.slice(0, 5);
+  assert.equal(selectBlockWhizRelease(noStable), undefined);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
