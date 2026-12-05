@@ -25,6 +25,7 @@
   "build": {
     "appId": "com.bedrockdash.app",
     "productName": "Bedrock Dashboard",
+    "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
     "directories": {
       "output": "dist"
     },
