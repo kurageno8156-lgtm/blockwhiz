@@ -83,15 +83,20 @@ internal static class ReleasePaginationTests
         Assert(apiErrorPropagated && apiErrorCalls == 2, "propagates API errors instead of returning the older page's release");
 
         bool timeoutPropagated = false;
+        int timeoutCalls = 0;
         try
         {
             ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
             {
+                timeoutCalls++;
+                if (timeoutCalls == 1)
+                    return new ReleasePageResponse(Page(Release("v1.8.9", false, false)),
+                        "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"");
                 throw new WebException("mock request timeout", WebExceptionStatus.Timeout);
             });
         }
         catch (WebException error) { timeoutPropagated = error.Status == WebExceptionStatus.Timeout; }
-        Assert(timeoutPropagated, "propagates HttpWebRequest timeout errors instead of returning a fallback release");
+        Assert(timeoutPropagated && timeoutCalls == 2, "propagates HttpWebRequest timeouts instead of returning the older page's release");
 
         string commaTitle = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"; title=\"page, two\"";
         Assert(ReleasePagination.GetNextPageUri(commaTitle, Repository, 1).Query == "?per_page=100&page=2", "does not split commas inside quoted Link parameters");
