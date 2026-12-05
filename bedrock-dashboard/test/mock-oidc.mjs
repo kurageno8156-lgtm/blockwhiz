@@ -89,9 +89,10 @@ export async function startMockProvider({ issuer = null, badSignature = false, w
 // GitHub OAuth モック。authorize/token/userinfo をローカル HTTP で提供。
 // 実 GitHub と同じ Web フロー（code → access_token → userinfo）を模倣する。
 export async function startMockGithub({ expectedSecret = null, userId = 42 } = {}) {
-  const state = { lastAuthParams: null, tokenRequests: [], code: null };
+  const state = { lastAuthParams: null, tokenRequests: [], code: null, requests: [] };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    state.requests.push(url.pathname);
     const base = `http://127.0.0.1:${server.address().port}`;
     const send = (code, obj, headers = {}) => {
       res.writeHead(code, { 'content-type': 'application/json', ...headers });
