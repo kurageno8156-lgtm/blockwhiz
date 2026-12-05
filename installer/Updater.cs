@@ -311,40 +311,12 @@ namespace CraftMateUpdater
             string installedVersion = Convert.ToString(installedPackage["version"]);
 
             Report(worker, 5, "GitHub Releases を確認しています...");
-            // releases/latest は bedrock-dashboard 等の別アプリリリースを
-            // 返し得るため、一覧から BlockWhiz タグ（vX.Y.Z）のみを選択する。
-            string apiUrl = "https://api.github.com/repos/" + Repository + "/releases?per_page=30";
-            HttpWebRequest apiRequest = (HttpWebRequest)WebRequest.Create(apiUrl);
-            apiRequest.UserAgent = "CraftMate-Updater";
-            apiRequest.Accept = "application/vnd.github+json";
-            apiRequest.Timeout = 30000;
-            apiRequest.ReadWriteTimeout = 30000;
-            string releaseJson;
-            using (HttpWebResponse response = (HttpWebResponse)apiRequest.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (StreamReader reader = new StreamReader(stream)) releaseJson = reader.ReadToEnd();
-
-            // 一覧 API は配列で返る。bedrock-dashboard-vX.Y.Z 等の別アプリ
-            // タグや draft/prerelease を除外し、BlockWhiz の vX.Y.Z を選択する。
-            JavaScriptSerializer listSerializer = new JavaScriptSerializer();
-            listSerializer.MaxJsonLength = 8 * 1024 * 1024;
-            ArrayList releaseList = listSerializer.DeserializeObject(releaseJson) as ArrayList;
-            if (releaseList == null) throw new InvalidDataException("GitHub のリリース一覧を読み取れません。");
-            Dictionary<string, object> release = null;
-            foreach (object item in releaseList)
-            {
-                Dictionary<string, object> candidate = item as Dictionary<string, object>;
-                if (candidate == null) continue;
-                object draftObj, prereleaseObj;
-                if (candidate.TryGetValue("draft", out draftObj) && draftObj is bool && (bool)draftObj) continue;
-                if (candidate.TryGetValue("prerelease", out prereleaseObj) && prereleaseObj is bool && (bool)prereleaseObj) continue;
-                Match m = Regex.Match(Convert.ToString(candidate["tag_name"]), "^v?(\\d+\\.\\d+\\.\\d+)(?:$|-)", RegexOptions.CultureInvariant);
-                if (!m.Success) continue;
-                release = candidate;
-                break;
-            }
-            if (release == null)
+            string releaseJson = CraftMateRelease.ReleasePagination.FetchLatestStableReleaseJson(
+                Repository, "CraftMate-Updater");
+            if (String.IsNullOrEmpty(releaseJson))
                 throw new InvalidOperationException("BlockWhiz のリリースが見つかりません。手動で最新版を確認してください: https://github.com/" + Repository + "/releases");
+            Dictionary<string, object> release = DeserializeObject(releaseJson);
+            if (release == null) throw new InvalidDataException("GitHub のリリース情報を読み取れません。");
             string tag = Convert.ToString(release["tag_name"]);
             Match versionMatch = Regex.Match(tag ?? String.Empty, "^v?(\\d+\\.\\d+\\.\\d+)");
             if (!versionMatch.Success) throw new InvalidDataException("GitHub のリリースタグが不正です: " + tag);

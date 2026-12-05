@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using CraftMateRelease;
+
+internal static class ReleasePaginationTests
+{
+    private const string Repository = "kurageno8156-lgtm/blockwhiz";
+    private static int _assertions;
+
+    private static void Assert(bool condition, string message)
+    {
+        _assertions++;
+        if (!condition) throw new Exception("FAIL: " + message);
+    }
+
+    private static void ThrowsInvalidData(Action action, string message)
+    {
+        bool thrown = false;
+        try { action(); }
+        catch (InvalidDataException) { thrown = true; }
+        Assert(thrown, message);
+    }
+
+    private static string Release(string tag, bool draft, bool prerelease)
+    {
+        return "{\"tag_name\":\"" + tag + "\",\"draft\":" + draft.ToString().ToLowerInvariant() +
+            ",\"prerelease\":" + prerelease.ToString().ToLowerInvariant() + "}";
+    }
+
+    private static string Page(params string[] entries)
+    {
+        return "[" + String.Join(",", entries) + "]";
+    }
+
+    public static int Main()
+    {
+        try { return Run(); }
+        catch (Exception ex)
+        {
+            Console.WriteLine("FAIL " + ex.GetType().Name + ": " + ex.Message);
+            return 1;
+        }
+    }
+
+    private static int Run()
+    {
+        int calls = 0;
+        string selected = ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+        {
+            calls++;
+            if (calls == 1)
+            {
+                Assert(uri.AbsoluteUri == "https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=1", "first page is fixed to the expected API/repository and page size");
+                string links = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\", " +
+                    "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=4>; rel=\"last\"";
+                return new ReleasePageResponse(Page(Release("bedrock-dashboard-v99.0.0", false, false), Release("v1.9.5", false, false)), links);
+            }
+            Assert(uri.Query == "?per_page=100&page=2", "follows the validated next page");
+            return new ReleasePageResponse(Page(
+                Release("v1.10.0", false, false), Release("v99.0.0", true, false),
+                Release("v98.0.0", false, true), Release("v1.99.0-rc.1", false, false)), null);
+        });
+        Assert(calls == 2, "stops when there is no next link");
+        Assert(selected.Contains("v1.10.0"), "selects highest numeric stable version across pages");
+        Assert(!selected.Contains("bedrock-dashboard"), "ignores other product tags");
+
+        string commaTitle = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"; title=\"page, two\"";
+        Assert(ReleasePagination.GetNextPageUri(commaTitle, Repository, 1).Query == "?per_page=100&page=2", "does not split commas inside quoted Link parameters");
+        string multipleRelations = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"prev next\"";
+        Assert(ReleasePagination.GetNextPageUri(multipleRelations, Repository, 1) != null, "recognizes next among multiple relation tokens");
+        Assert(ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"prev\"", Repository, 1) == null, "ignores non-next links");
+
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://evil.example/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects a Link to any host other than api.github.com");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://api.github.com/repos/attacker/other/releases?per_page=100&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects a Link to any repository other than the configured repository");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<http://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects non-HTTPS Links");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://user@api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects Links containing user information");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=30&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects unexpected page sizes");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("</repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 1);
+        }, "rejects relative pagination Links");
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=4>; rel=\"next\"", Repository, 1);
+        }, "rejects skipped page numbers");
+
+        int boundedCalls = 0;
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+            {
+                boundedCalls++;
+                int current = Int32.Parse(uri.Query.Substring(uri.Query.LastIndexOf("page=", StringComparison.Ordinal) + 5));
+                string link = "<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=" + (current + 1) + ">; rel=\"next\"";
+                return new ReleasePageResponse(Page(Release("v1.0." + current, false, false)), link);
+            });
+        }, "fails closed if an unscanned page might contain a newer release");
+        Assert(boundedCalls == ReleasePagination.MaximumPages, "never requests more than the configured maximum number of pages");
+
+        bool badRepoRejected = false;
+        try { ReleasePagination.FetchLatestStableReleaseJson("evil.example/other/path", delegate(Uri uri) { throw new Exception("must not call"); }); }
+        catch (ArgumentException) { badRepoRejected = true; }
+        Assert(badRepoRejected, "validates repository input before making requests");
+
+        ThrowsInvalidData(delegate
+        {
+            ReleasePagination.FetchLatestStableReleaseJson(Repository, delegate(Uri uri)
+            {
+                List<string> fullPage = new List<string>();
+                for (int i = 0; i < ReleasePagination.PageSize; i++) fullPage.Add(Release("v1.0." + i, false, false));
+                return new ReleasePageResponse(Page(fullPage.ToArray()), null);
+            });
+        }, "fails closed if a full page is returned without a verifiable next link");
+
+        Console.WriteLine("PASS " + _assertions + " assertions; no network used");
+        return 0;
+    }
+}
