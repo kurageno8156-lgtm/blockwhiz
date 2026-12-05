@@ -35,10 +35,7 @@
       "ui/**/*",
       "package.json"
     ],
-    "asarUnpack": [
-      "src/**/*",
-      "node_modules/**/*"
-    ],
+    "asar": false,
     "win": {
       "target": [
         "nsis",
