@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bedrock Dashboard</title>
 <link rel="stylesheet" href="style.css">
+<script>
+// 初回ペイント前に保存済み UI 設定を適用（FOUC 防止）
+(function () {
+  try {
+    var u = JSON.parse(localStorage.getItem('bd-ui') || '{}');
+    var d = document.documentElement;
+    if (u.theme) d.dataset.theme = u.theme;
+    if (u.motion !== undefined) d.dataset.motion = u.motion ? 'on' : 'off';
+    if (u.motionLevel) d.dataset.motionLevel = u.motionLevel;
+    if (u.radius) d.dataset.radius = u.radius;
+    if (u.fontSize) d.dataset.fontsize = u.fontSize;
+  } catch (_) {}
+})();
+</script>
 </head>
 <body>
 <div id="app">
@@ -125,8 +139,38 @@
         <label><span data-i18n="settings.clientId">Client ID</span><input id="set-clientid" type="text"></label>
       </section>
       <section><h3 data-i18n="settings.appearance">表示</h3>
-        <label><span data-i18n="settings.title">言語</span>
+        <label><span data-i18n="settings.language">言語</span>
           <select id="set-lang"><option value="ja">日本語</option><option value="en">English</option></select></label>
+        <label><span data-i18n="settings.theme">テーマ</span>
+          <select id="set-theme">
+            <option value="soft" data-i18n="settings.themeSoft">ソフト（淡いラベンダー）</option>
+            <option value="light" data-i18n="settings.themeLight">ライト</option>
+            <option value="dark" data-i18n="settings.themeDark">ダーク</option>
+          </select></label>
+        <label><span data-i18n="settings.motion">アニメーション</span>
+          <select id="set-motion">
+            <option value="on" data-i18n="settings.motionOn">ON</option>
+            <option value="off" data-i18n="settings.motionOff">OFF</option>
+          </select></label>
+        <label><span data-i18n="settings.motionLevel">動きの強さ</span>
+          <select id="set-motionlevel">
+            <option value="low" data-i18n="settings.motionLow">少なめ</option>
+            <option value="normal" data-i18n="settings.motionNormal">標準</option>
+            <option value="high" data-i18n="settings.motionHigh">多め</option>
+          </select></label>
+        <label><span data-i18n="settings.radius">角丸</span>
+          <select id="set-radius">
+            <option value="standard" data-i18n="settings.radiusStd">標準</option>
+            <option value="large" data-i18n="settings.radiusLarge">大きめ</option>
+            <option value="max" data-i18n="settings.radiusMax">最大</option>
+          </select></label>
+        <label><span data-i18n="settings.fontSize">文字サイズ</span>
+          <select id="set-fontsize">
+            <option value="small" data-i18n="settings.fontSmall">小</option>
+            <option value="normal" data-i18n="settings.fontNormal">標準</option>
+            <option value="large" data-i18n="settings.fontLarge">大</option>
+          </select></label>
+        <p class="muted" data-i18n="settings.motionHint">OS の「視差効果を減らす」設定が有効な場合、アニメーションは自動的に抑制されます。</p>
       </section>
       <div class="actions"><button id="settings-save" class="primary" data-i18n="settings.save">保存</button><span id="settings-msg" class="muted"></span></div>
       <section class="about"><h3 data-i18n="settings.about">このアプリについて</h3>
