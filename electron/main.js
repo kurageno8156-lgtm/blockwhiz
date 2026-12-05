@@ -435,7 +435,7 @@ async function applyPortableUpdate(opts) {
       'start "" ' + q(target),
     ], target, [process.pid, launcher.pid]);
     spawnDetached(scriptPath);
-    setTimeout(() => { app.exit(0); }, 800);
+    setTimeout(quitForUpdate, 800);
     return { ok: true };
   } catch (e) {
     cleanupFile(staging);
@@ -502,7 +502,7 @@ async function applyNsisUpdate(opts) {
 
     const scriptPath = writeWindowsUpdateScript(actions);
     spawnDetached(scriptPath);
-    setTimeout(() => { app.exit(0); }, 800);
+    setTimeout(quitForUpdate, 800);
     return { ok: true };
   } catch (e) {
     cleanupFile(setupPath);
@@ -572,7 +572,7 @@ async function applyAppImageUpdate(opts) {
     helper.unref();
 
     // 少し待ってから終了（IPC応答を返すため）
-    setTimeout(() => { app.exit(0); }, 800);
+    setTimeout(quitForUpdate, 800);
     return { ok: true };
   } catch (e) {
     cleanupFile(staging);
@@ -930,6 +930,30 @@ function killServer() {
       else if (!proc.killed) proc.kill('SIGKILL');
     } catch (_) { /* ignore */ }
   }, 3000).unref();
+}
+
+// アプリ内更新用の終了処理。
+// app.exit(0) は before-quit / will-quit を発火しないため killServer() が
+// 呼ばれず、detached spawn の craftmate-node が孤児プロセスとして :3000 を
+// 保持し続け、更新後アプリが probeDashboard で旧サーバーにアタッチして
+// しまう（/api/version が旧版を返し続ける）。
+// ここでは quit イベントを通る app.quit() を使い、サーバー停止を確認して
+// から終了する。ヘルパースクリプトは本プロセスの終了を待ってから
+// 置換・再起動するため、サーバー停止を先に済ませる必要がある。
+function quitForUpdate() {
+  quitting = true;
+  const proc = serverProc;
+  killServer();
+  const finish = () => app.quit();
+  if (!proc) return finish();
+  // 'exit' 発火まで待つ（通常は SIGTERM で即終了。最悪でも killServer の
+  // SIGKILL フォールバック(3s)で落ちる）。応答不能時は 4.5s で打ち切る。
+  const timer = setTimeout(finish, 4500);
+  if (timer.unref) timer.unref();
+  proc.once('exit', () => {
+    clearTimeout(timer);
+    finish();
+  });
 }
 
 const gotLock = app.requestSingleInstanceLock();
