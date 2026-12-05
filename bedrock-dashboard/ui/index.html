@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bedrock Dashboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ログイン画面 -->
+  <section id="login-view" class="login-view hidden">
+    <div class="login-card">
+      <h1>Bedrock Dashboard</h1>
+      <p class="tagline" data-i18n="tagline">Minecraft Bedrock Dedicated Server 管理・監視ダッシュボード</p>
+      <div id="login-box">
+        <p id="login-desc" data-i18n="login.desc">OIDC プロバイダーで認証してください</p>
+        <button id="login-btn" class="primary" data-i18n="login.button">サインイン</button>
+        <p id="login-error" class="error-text hidden"></p>
+      </div>
+      <div id="setup-box" class="hidden">
+        <h2 data-i18n="settings.oidcSection">OIDC 認証</h2>
+        <label>Issuer URL<input id="setup-issuer" type="url" placeholder="https://issuer.example.com"></label>
+        <label>Client ID<input id="setup-clientid" type="text" placeholder="public-client-id"></label>
+        <button id="setup-save" class="primary" data-i18n="settings.save">保存</button>
+        <p id="setup-msg" class="muted"></p>
+      </div>
+      <button id="lang-toggle" class="ghost lang-btn">English</button>
+    </div>
+  </section>
+
+  <!-- メイン画面 -->
+  <section id="main-view" class="main-view hidden">
+    <header class="topbar">
+      <div class="brand"><span class="logo">◈</span> Bedrock Dashboard</div>
+      <nav class="tabs">
+        <button data-tab="dashboard" class="tab active" data-i18n="tabs.dashboard">ダッシュボード</button>
+        <button data-tab="players" class="tab" data-i18n="tabs.players">プレイヤー</button>
+        <button data-tab="logs" class="tab" data-i18n="tabs.logs">ログ</button>
+        <button data-tab="server" class="tab" data-i18n="tabs.server">サーバー情報</button>
+        <button data-tab="settings" class="tab" data-i18n="tabs.settings">設定</button>
+      </nav>
+      <div class="user-box">
+        <span id="user-name" class="muted"></span>
+        <button id="logout-btn" class="ghost" data-i18n="settings.logout">ログアウト</button>
+        <button id="lang-toggle2" class="ghost lang-btn">English</button>
+      </div>
+    </header>
+
+    <!-- ダッシュボード -->
+    <main id="tab-dashboard" class="tab-page">
+      <div class="cards">
+        <div class="card"><h3 data-i18n="dash.serverStatus">サーバー状態</h3><div id="st-status" class="big">—</div><div id="st-mode" class="muted"></div></div>
+        <div class="card"><h3 data-i18n="dash.players">プレイヤー</h3><div id="st-players" class="big">—</div><div id="st-uptime" class="muted"></div></div>
+        <div class="card"><h3 data-i18n="dash.version">バージョン</h3><div id="st-version" class="big">—</div><div id="st-world" class="muted"></div></div>
+      </div>
+      <div class="actions">
+        <button id="btn-start" class="primary" data-i18n="dash.start">サーバー起動</button>
+        <button id="btn-stop" class="danger" data-i18n="dash.stop">サーバー停止</button>
+        <button id="btn-restart" data-i18n="dash.restart">再起動</button>
+        <button id="btn-list" data-i18n="dash.list">プレイヤー一覧</button>
+      </div>
+      <div id="cmd-bar" class="cmd-bar">
+        <input id="cmd-input" data-i18n-ph="dash.cmdPlaceholder" placeholder="コマンドを入力">
+        <button id="cmd-send" class="primary" data-i18n="dash.send">送信</button>
+      </div>
+      <p id="cmd-warn" class="warn hidden" data-i18n="dash.rawCmdWarn"></p>
+    </main>
+
+    <!-- プレイヤー -->
+    <main id="tab-players" class="tab-page hidden">
+      <div class="row"><h2 data-i18n="players.title">プレイヤー</h2><button id="players-refresh" class="ghost" data-i18n="players.refresh">更新</button></div>
+      <table id="players-table"><thead><tr><th>#</th><th data-i18n="players.ping">Ping</th></tr></thead><tbody></tbody></table>
+      <p id="players-empty" class="muted hidden" data-i18n="players.empty">プレイヤー情報を取得できません</p>
+    </main>
+
+    <!-- ログ -->
+    <main id="tab-logs" class="tab-page hidden">
+      <div class="row">
+        <h2 data-i18n="logs.title">ログ</h2>
+        <input id="log-search" data-i18n-ph="logs.search" placeholder="検索…">
+        <select id="log-filter"><option value="" data-i18n="logs.filterAll">すべて</option><option value="system">system</option><option value="chat">chat</option><option value="error">error</option></select>
+        <label class="chk"><input type="checkbox" id="log-autoscroll" checked> <span data-i18n="logs.autoScroll">自動スクロール</span></label>
+        <button id="log-clear" class="ghost" data-i18n="logs.clear">クリア</button>
+        <button id="log-export" class="ghost" data-i18n="logs.export">エクスポート</button>
+      </div>
+      <div id="log-view" class="log-view"></div>
+    </main>
+
+    <!-- サーバー情報 -->
+    <main id="tab-server" class="tab-page hidden">
+      <h2 data-i18n="server.title">サーバー情報・設定</h2>
+      <div class="cols">
+        <section><h3 data-i18n="server.properties">server.properties</h3>
+          <div id="props-grid" class="props-grid"></div>
+          <div class="actions"><button id="props-save" class="primary" data-i18n="server.saveProps">保存</button><button id="props-reload" class="ghost" data-i18n="server.reload">再読込</button></div>
+        </section>
+        <section><h3 data-i18n="server.jsonEdit">JSON 編集</h3>
+          <div class="json-tabs">
+            <button class="ghost json-tab active" data-json="allowlist.json">allowlist.json</button>
+            <button class="ghost json-tab" data-json="ops.json">ops.json</button>
+            <button class="ghost json-tab" data-json="permissions.json">permissions.json</button>
+          </div>
+          <textarea id="json-editor" rows="14" spellcheck="false"></textarea>
+          <div class="actions"><button id="json-save" class="primary" data-i18n="server.saveProps">保存</button></div>
+        </section>
+      </div>
+      <section><h3 data-i18n="server.backups">ワールドバックアップ</h3>
+        <div class="actions"><button id="backup-now" class="primary" data-i18n="server.backupNow">今すぐバックアップ</button></div>
+        <table id="backups-table"><thead><tr><th data-i18n="server.backups">名前</th><th>Size</th><th>Date</th><th></th></tr></thead><tbody></tbody></table>
+      </section>
+    </main>
+
+    <!-- 設定 -->
+    <main id="tab-settings" class="tab-page hidden">
+      <h2 data-i18n="settings.title">設定</h2>
+      <section><h3 data-i18n="settings.bdsSection">BDS 接続</h3>
+        <label><span data-i18n="settings.bdsDir">BDS フォルダー</span><input id="set-bdsdir" type="text"></label>
+        <p class="muted" data-i18n="settings.bdsDirHint">bedrock_server(.exe) があるフォルダー</p>
+        </div>
+        <label class="chk"><input type="checkbox" id="set-allowraw"> <span data-i18n="settings.allowRaw">任意コマンド入力を許可（上級者向け）</span></label>
+      </section>
+      <section><h3 data-i18n="settings.oidcSection">OIDC 認証</h3>
+        <label><span data-i18n="settings.issuer">Issuer URL</span><input id="set-issuer" type="url"></label>
+        <label><span data-i18n="settings.clientId">Client ID</span><input id="set-clientid" type="text"></label>
+      </section>
+      <section><h3 data-i18n="settings.appearance">表示</h3>
+        <label><span data-i18n="settings.title">言語</span>
+          <select id="set-lang"><option value="ja">日本語</option><option value="en">English</option></select></label>
+      </section>
+      <div class="actions"><button id="settings-save" class="primary" data-i18n="settings.save">保存</button><span id="settings-msg" class="muted"></span></div>
+      <section class="about"><h3 data-i18n="settings.about">このアプリについて</h3>
+        <p id="about-version"></p><p class="muted" data-i18n="settings.independent">BlockWhiz とは独立したアプリです。BlockWhiz のデータにはアクセスしません。</p>
+        <p class="muted" data-i18n="settings.requiresRestart">一部の設定は再起動後に反映されます</p>
+      </section>
+    </main>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

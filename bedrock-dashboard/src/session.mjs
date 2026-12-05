@@ -1,0 +1,131 @@
+// セッション管理。メモリ内セッション + 任意の永続化（tokenStore 経由で暗号化）。
+// Cookie は HttpOnly / SameSite=Lax。CSRF は SameSite + Origin/Referer 検証で担保。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12h
+const PENDING_TTL_MS = 10 * 60 * 1000;      // auth request 保留 10min
+
+export class SessionStore {
+  constructor({ tokenStore = null, persistFile = null, now = () => Date.now() } = {}) {
+    this.sessions = new Map();   // sid -> {claims, tokens, createdAt, expiresAt}
+    this.pending = new Map();    // state -> {nonce, verifier, challenge, redirectUri, createdAt}
+    this.tokenStore = tokenStore;
+    this.persistFile = persistFile;
+    this.now = now;
+    if (persistFile) this._load();
+  }
+
+  _load() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.persistFile, 'utf8'));
+      for (const [sid, s] of Object.entries(raw.sessions || {})) {
+        if (!this.tokenStore) continue; // 永続化は tokenStore 必須
+        try {
+          const tokens = this.tokenStore.decrypt(JSON.parse(s.enc));
+          this.sessions.set(sid, { ...s, tokens, enc: undefined });
+        } catch (_) { /* 復号失敗は破棄 */ }
+      }
+    } catch (_) { /* first run */ }
+  }
+
+  _save() {
+    if (!this.persistFile || !this.tokenStore) return;
+    try {
+      const sessions = {};
+      for (const [sid, s] of this.sessions) {
+        sessions[sid] = { ...s, tokens: undefined, enc: JSON.stringify(this.tokenStore.encrypt(JSON.stringify(s.tokens || {}))) };
+      }
+      fs.mkdirSync(path.dirname(this.persistFile), { recursive: true });
+      const tmp = this.persistFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ sessions }), { mode: 0o600 });
+      fs.renameSync(tmp, this.persistFile);
+    } catch (_) { /* 永続化失敗は致命的でない */ }
+  }
+
+  beginAuth({ nonce, verifier, challenge, redirectUri }) {
+    const state = crypto.randomBytes(24).toString('base64url');
+    this.pending.set(state, { nonce, verifier, challenge, redirectUri, createdAt: this.now() });
+    this._sweepPending();
+    return state;
+  }
+
+  consumeAuth(state) {
+    const p = this.pending.get(state);
+    if (!p) return null;
+    this.pending.delete(state);
+    if (this.now() - p.createdAt > PENDING_TTL_MS) return null;
+    return p;
+  }
+
+  createSession(claims, tokens) {
+    const sid = crypto.randomBytes(32).toString('base64url');
+    const s = {
+      sid,
+      claims: { sub: claims.sub, name: claims.name, email: claims.email, preferred_username: claims.preferred_username },
+      tokens: tokens || {},
+      createdAt: this.now(),
+      expiresAt: this.now() + SESSION_TTL_MS,
+    };
+    this.sessions.set(sid, s);
+    this._save();
+    return sid;
+  }
+
+  get(sid) {
+    const s = this.sessions.get(sid);
+    if (!s) return null;
+    if (this.now() > s.expiresAt) { this.sessions.delete(sid); this._save(); return null; }
+    return s;
+  }
+
+  destroy(sid) {
+    const existed = this.sessions.delete(sid);
+    if (existed) this._save();
+    return existed;
+  }
+
+  destroyAll() { this.sessions.clear(); this.pending.clear(); this._save(); }
+
+  _sweepPending() {
+    const cutoff = this.now() - PENDING_TTL_MS;
+    for (const [k, v] of this.pending) if (v.createdAt < cutoff) this.pending.delete(k);
+  }
+
+  cookieName = 'bd_session';
+  cookieFor(sid, secure) {
+    const parts = [`${this.cookieName}=${sid}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`];
+    if (secure) parts.push('Secure');
+    return parts.join('; ');
+  }
+  clearCookie() { return `${this.cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`; }
+}
+
+export function parseCookies(header = '') {
+  const out = {};
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+// CSRF: 変更系リクエストは Sec-Fetch-Site / Origin / Referer を検査する。
+// localhost サーバー + SameSite=Lax Cookie との二重防御。
+export function checkCsrf(req, allowedOrigins) {
+  const method = req.method || 'GET';
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return true;
+  const origin = req.headers.origin || req.headers.referer || '';
+  if (!origin) {
+    // Origin なしの POST はブラウザ外（テスト等）。Electron の fetch は Origin を付ける。
+    return true;
+  }
+  try {
+    const host = new URL(origin).host;
+    const allowed = allowedOrigins.some(a => a === host || a === origin);
+    const sfs = req.headers['sec-fetch-site'];
+    if (sfs === 'cross-site') return false;
+    return allowed;
+  } catch { return false; }
+}

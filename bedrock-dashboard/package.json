@@ -1,0 +1,79 @@
+{
+  "name": "bedrock-dashboard",
+  "productName": "Bedrock Dashboard",
+  "version": "0.1.0",
+  "description": "Standalone dashboard for Minecraft Bedrock Dedicated Server (BDS) management and monitoring",
+  "homepage": "https://github.com/kurageno8156-lgtm/blockwhiz",
+  "type": "module",
+  "private": true,
+  "main": "electron/main.cjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/run.mjs",
+    "dev": "node src/run.mjs",
+    "test": "node --test test/",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "jose": "^5.10.0"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.bedrockdash.app",
+    "productName": "Bedrock Dashboard",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "ui/**/*",
+      "package.json"
+    ],
+    "asar": false,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "BedrockDashboard-Setup-${version}-win-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "BedrockDashboard-${version}-win-${arch}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Bedrock Dashboard"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "maintainer": "Bedrock Dashboard",
+      "icon": "icon.png"
+    },
+    "appImage": {
+      "artifactName": "BedrockDashboard-${version}-linux-${arch}.AppImage"
+    },
+    "deb": {
+      "artifactName": "BedrockDashboard-${version}-linux-${arch}.deb"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities",
+      "artifactName": "BedrockDashboard-${version}-macos-${arch}.dmg"
+    }
+  }
+}

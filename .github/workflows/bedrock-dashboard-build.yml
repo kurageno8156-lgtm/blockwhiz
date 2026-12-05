@@ -1,0 +1,92 @@
+name: Build Bedrock Dashboard
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/bedrock-dashboard
+    paths:
+      - 'bedrock-dashboard/**'
+      - '.github/workflows/bedrock-dashboard-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: bedrock-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: bedrock-dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win nsis portable --x64 --publish never
+      - name: SHA256
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.msi','.AppImage','.deb','.dmg' }
+          $lines = foreach ($f in $files) { "{0}  {1}" -f $f.Name, (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower() }
+          $lines | Set-Content -Encoding utf8 dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-dashboard-win-x64
+          path: bedrock-dashboard/dist/*
+
+  build-linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bedrock-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: bedrock-dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: sudo apt-get update && sudo apt-get install -y libfuse2 fakeroot dpkg rpm
+      - run: npx electron-builder --linux AppImage deb --x64 --publish never
+      - name: SHA256
+        run: |
+          cd dist
+          sha256sum *.{AppImage,deb} 2>/dev/null | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-dashboard-linux-x64
+          path: bedrock-dashboard/dist/*
+
+  build-macos:
+    runs-on: macos-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    defaults:
+      run:
+        working-directory: bedrock-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: bedrock-dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --mac dmg --x64 --arm64 --publish never
+      - name: SHA256
+        run: |
+          cd dist
+          shasum -a 256 *.dmg | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bedrock-dashboard-macos
+          path: bedrock-dashboard/dist/*
