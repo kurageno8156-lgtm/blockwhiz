@@ -90,6 +90,12 @@
       'settings.allowRaw': 'Allow raw command input (advanced)', 'settings.pollMs': 'Remote poll interval (ms)',
       'settings.issuer': 'Issuer URL', 'settings.clientId': 'Client ID', 'settings.save': 'Save', 'settings.saved': 'Saved', 'settings.logout': 'Log out',
       'settings.dataDir': 'Data folder', 'settings.about': 'About', 'settings.version': 'Version', 'settings.independent': 'Independent app — does not access BlockWhiz data.', 'settings.requiresRestart': 'Some settings apply after restart',
+      'settings.language': 'Language', 'settings.theme': 'Theme', 'settings.themeSoft': 'Soft (lavender)', 'settings.themeLight': 'Light', 'settings.themeDark': 'Dark',
+      'settings.motion': 'Animation', 'settings.motionOn': 'ON', 'settings.motionOff': 'OFF', 'settings.motionLevel': 'Motion intensity',
+      'settings.motionLow': 'Low', 'settings.motionNormal': 'Normal', 'settings.motionHigh': 'High',
+      'settings.radius': 'Corner radius', 'settings.radiusStd': 'Standard', 'settings.radiusLarge': 'Large', 'settings.radiusMax': 'Max',
+      'settings.fontSize': 'Font size', 'settings.fontSmall': 'Small', 'settings.fontNormal': 'Normal', 'settings.fontLarge': 'Large',
+      'settings.motionHint': 'Animations are also reduced when the OS "reduce motion" setting is on.',
     },
   };
   function applyStaticStrings() {
@@ -103,6 +109,35 @@
     document.documentElement.lang = state.lang;
     $$('.lang-btn').forEach(b => { b.textContent = state.lang === 'ja' ? 'English' : '日本語'; });
   }
+
+  // --- UI 外観設定（テーマ/モーション/角丸/文字サイズ） ---
+  const UI_KEYS = { theme: 'uiTheme', motion: 'uiMotion', motionLevel: 'uiMotionLevel', radius: 'uiRadius', fontSize: 'uiFontSize' };
+  function applyUiPrefs(cfg) {
+    if (!cfg) return;
+    const d = document.documentElement;
+    d.dataset.theme = cfg.uiTheme || 'soft';
+    d.dataset.motion = cfg.uiMotion ? 'on' : 'off';
+    d.dataset.motionLevel = cfg.uiMotionLevel || 'normal';
+    d.dataset.radius = cfg.uiRadius || 'standard';
+    d.dataset.fontsize = cfg.uiFontSize || 'normal';
+    try {
+      localStorage.setItem('bd-ui', JSON.stringify({
+        theme: d.dataset.theme, motion: cfg.uiMotion !== false,
+        motionLevel: d.dataset.motionLevel, radius: d.dataset.radius, fontSize: d.dataset.fontsize,
+      }));
+    } catch (_) {}
+  }
+  function readUiPrefs() {
+    return {
+      uiTheme: $('#set-theme').value,
+      uiMotion: $('#set-motion').value === 'on',
+      uiMotionLevel: $('#set-motionlevel').value,
+      uiRadius: $('#set-radius').value,
+      uiFontSize: $('#set-fontsize').value,
+    };
+  }
+  // 起動直後（ログイン前でも）公開設定で外観を適用
+  fetch('/api/config/public').then(r => r.json()).then(j => { if (j.config) applyUiPrefs(j.config); }).catch(() => {});
 
   // --- tabs ---
   $$('.tab').forEach(b => b.addEventListener('click', () => {
@@ -316,6 +351,12 @@
     $('#set-issuer').value = r.config.oidcIssuer || '';
     $('#set-clientid').value = r.config.oidcClientId || '';
     $('#set-lang').value = state.lang;
+    $('#set-theme').value = r.config.uiTheme || 'soft';
+    $('#set-motion').value = r.config.uiMotion === false ? 'off' : 'on';
+    $('#set-motionlevel').value = r.config.uiMotionLevel || 'normal';
+    $('#set-radius').value = r.config.uiRadius || 'standard';
+    $('#set-fontsize').value = r.config.uiFontSize || 'normal';
+    applyUiPrefs(r.config);
     $('#about-version').textContent = `v${r.config.version || ''}`;
   }
   $('#settings-save').addEventListener('click', async () => {
@@ -325,11 +366,19 @@
       oidcIssuer: $('#set-issuer').value.trim(),
       oidcClientId: $('#set-clientid').value.trim(),
       lang: $('#set-lang').value,
+      ...readUiPrefs(),
     };
-    await api('/api/settings', { method: 'POST', body });
+    const saved = await api('/api/settings', { method: 'POST', body });
+    if (saved.config) applyUiPrefs(saved.config);
     state.lang = body.lang;
     applyStaticStrings();
-    $('#settings-msg').textContent = tt('settingsSaved');
+    const msg = $('#settings-msg');
+    msg.innerHTML = '';
+    const badge = document.createElement('span');
+    badge.className = 'settings-flash';
+    badge.textContent = tt('settingsSaved');
+    msg.appendChild(badge);
+    setTimeout(() => { badge.classList.add('out'); setTimeout(() => badge.remove(), 500); }, 1800);
   });
 
   // --- boot ---
@@ -342,6 +391,7 @@
       showMain();
       connectEvents();
       refreshStatus();
+      loadSettingsForm();
       // 初期ログ取得
       const lr = await api('/api/logs');
       if (lr.ok) lr.logs.forEach(appendLog);

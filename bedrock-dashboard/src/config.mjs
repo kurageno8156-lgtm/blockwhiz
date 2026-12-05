@@ -22,6 +22,12 @@ export const DEFAULT_CONFIG = {
   // Commands
   allowRawCommands: false,
   lang: 'ja',
+  // UI 外観（テーマ・モーション・角丸・文字サイズ）
+  uiTheme: 'soft',        // soft | light | dark
+  uiMotion: true,         // アニメーション ON/OFF
+  uiMotionLevel: 'normal',// low | normal | high
+  uiRadius: 'standard',   // standard | large | max
+  uiFontSize: 'normal',   // small | normal | large
 };
 
 export function loadConfig(dataDir) {
@@ -31,6 +37,14 @@ export function loadConfig(dataDir) {
   const cfg = { ...DEFAULT_CONFIG, ...saved };
   // 型の矯正
   cfg.port = Number(cfg.port) || DEFAULT_CONFIG.port;
+  // 列挙値の矯正（手編集された config.json 対策）
+  for (const [k, allowed] of Object.entries({
+    uiTheme: ['soft', 'light', 'dark'], uiMotionLevel: ['low', 'normal', 'high'],
+    uiRadius: ['standard', 'large', 'max'], uiFontSize: ['small', 'normal', 'large'],
+  })) {
+    if (!allowed.includes(cfg[k])) cfg[k] = DEFAULT_CONFIG[k];
+  }
+  cfg.uiMotion = !!cfg.uiMotion;
   return { cfg, file };
 }
 
@@ -51,12 +65,21 @@ export function publicConfig(cfg) {
     bdsDir: cfg.bdsDir,
     allowRawCommands: !!cfg.allowRawCommands,
     lang: cfg.lang,
+    uiTheme: cfg.uiTheme, uiMotion: !!cfg.uiMotion,
+    uiMotionLevel: cfg.uiMotionLevel, uiRadius: cfg.uiRadius, uiFontSize: cfg.uiFontSize,
   };
 }
 
 // 設定更新。許可キーのみ。rconPassword は空文字で「変更なし」。
 export function applyConfigPatch(cfg, patch) {
-  const allowed = ['host','port','oidcIssuer','oidcClientId','bdsDir','allowRawCommands','lang'];
+  const allowed = ['host','port','oidcIssuer','oidcClientId','bdsDir','allowRawCommands','lang',
+    'uiTheme','uiMotion','uiMotionLevel','uiRadius','uiFontSize'];
+  const ENUMS = {
+    uiTheme: ['soft', 'light', 'dark'],
+    uiMotionLevel: ['low', 'normal', 'high'],
+    uiRadius: ['standard', 'large', 'max'],
+    uiFontSize: ['small', 'normal', 'large'],
+  };
   const next = { ...cfg };
   for (const k of allowed) {
     if (!(k in (patch || {}))) continue;
@@ -65,6 +88,9 @@ export function applyConfigPatch(cfg, patch) {
       next[k] = Math.max(1, Math.floor(Number(v) || 0));
     } else if (typeof DEFAULT_CONFIG[k] === 'boolean') {
       next[k] = !!v;
+    } else if (ENUMS[k]) {
+      // 列挙値以外は拒否（既存値を維持）
+      if (ENUMS[k].includes(v)) next[k] = v;
     } else if (k === 'host') {
       // LAN 公開を防ぐためループバックのみ許可
       next[k] = ['127.0.0.1', 'localhost', '::1'].includes(String(v)) ? String(v) : '127.0.0.1';

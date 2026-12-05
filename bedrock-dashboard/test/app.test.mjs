@@ -200,6 +200,54 @@ test('server.properties: 改行を含むキー/値はサニタイズされる', 
   assert.ok(!raw.includes('\nallow-cheats'), 'injected line present');
 });
 
+test('UI 設定: 有効値は保存・不正値は拒否・publicConfig に含まれる', async (t) => {
+  const { base, app } = await setup(t);
+  const { cookie } = await doLoginFlow(base, null);
+  const post = (body) => fetch(`${base}/api/settings`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json', origin: 'http://127.0.0.1' },
+    body: JSON.stringify(body),
+  });
+  // 有効値
+  await post({ uiTheme: 'dark', uiMotion: false, uiMotionLevel: 'high', uiRadius: 'max', uiFontSize: 'large' });
+  let cfg = app.getConfig();
+  assert.equal(cfg.uiTheme, 'dark');
+  assert.equal(cfg.uiMotion, false);
+  assert.equal(cfg.uiMotionLevel, 'high');
+  assert.equal(cfg.uiRadius, 'max');
+  assert.equal(cfg.uiFontSize, 'large');
+  // 不正値は拒否（既存値を維持）
+  await post({ uiTheme: 'neon', uiMotionLevel: 'extreme', uiRadius: 'huge', uiFontSize: 'gigantic' });
+  cfg = app.getConfig();
+  assert.equal(cfg.uiTheme, 'dark');
+  assert.equal(cfg.uiMotionLevel, 'high');
+  assert.equal(cfg.uiRadius, 'max');
+  assert.equal(cfg.uiFontSize, 'large');
+  // publicConfig に UI 設定が含まれ、秘密情報は含まれない
+  const pub = await (await fetch(`${base}/api/config/public`)).json();
+  assert.equal(pub.config.uiTheme, 'dark');
+  assert.ok(!('oidcClientSecret' in pub.config));
+});
+
+test('UI 設定: 再起動後も config.json から復元される', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bdash-ui-'));
+  const app1 = await createApp({ dataDir, persistSessions: false });
+  const { port } = await app1.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${port}`;
+  // ログイン不要: /api/setup は未認証で OIDC 設定のみ。UI 設定は認証必須なので
+  // 直接 config を保存して再起動を模倣
+  const { saveConfig } = await import('../src/config.mjs');
+  const c1 = app1.getConfig();
+  saveConfig(app1.configFile, { ...c1, uiTheme: 'light', uiRadius: 'large', uiMotion: false });
+  await app1.close();
+  const app2 = await createApp({ dataDir, persistSessions: false });
+  const c2 = app2.getConfig();
+  assert.equal(c2.uiTheme, 'light');
+  assert.equal(c2.uiRadius, 'large');
+  assert.equal(c2.uiMotion, false);
+  await app2.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
 test('discover: http localhost 偽装と issuer 外エンドポイントを拒否', async () => {
   const { discover } = await import('../src/oidc.mjs');
   await assert.rejects(() => discover('http://localhost.evil.example.com'), /https|localhost/);
