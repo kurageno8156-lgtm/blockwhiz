@@ -209,3 +209,133 @@ h3 { font-size: .95em; color: var(--muted); }
   .cards { grid-template-columns: 1fr; }
   .cmd-bar { flex-direction: column; }
 }
+
+/* ============================================================
+   Minecraft 風ブロックテーマ（CSS のみ。公式素材・フォントは不使用）
+   - ブロック状のボタン/カード/パネル、角ばった見出し、積み上げ感
+   - 既存のテーマ変数・角丸・モーション設定と整合。Reduced Motion 尊重。
+   ============================================================ */
+
+/* 各テーマのアクセントを「草ブロックの緑」に寄せ、枠を「石」に寄せる */
+html[data-theme="dark"] {
+  --accent: #8fd45f; --accent-ink: #a5e67f; --accent-strong: #5da032;
+  --accent-soft: rgba(143, 212, 95, .13);
+  --border: #3d4657; --card: #232c3d; --card-2: #2b3850;
+  --mc-side: #1c2434; --mc-hi: #3a4763; --mc-ink: #e8f5d0;
+}
+html[data-theme="light"] {
+  --accent: #5da032; --accent-ink: #3f7a1e; --accent-strong: #6fae3f;
+  --accent-soft: rgba(93, 160, 50, .12);
+  --border: #b9c4b0; --card: #ffffff; --card-2: #eef3e4;
+  --mc-side: #d8dcc8; --mc-hi: #ffffff; --mc-ink: #ffffff;
+}
+html[data-theme="soft"] {
+  --accent: #7fb84a; --accent-ink: #5c8f33; --accent-strong: #6a9a3c;
+  --accent-soft: rgba(127, 184, 74, .13);
+  --border: #d5cbb8; --card: #fffaf0; --card-2: #f6ecd9;
+  --mc-side: #e0d5bd; --mc-hi: #fffdf6; --mc-ink: #ffffff;
+}
+
+/* ブロック風の見出し: 太めの輪郭シャドウで「刻まれた」質感 */
+.brand, .login-card h1 {
+  font-weight: 800; letter-spacing: .04em;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, .22);
+  user-select: none;
+}
+.brand .logo { user-select: none; }
+h1, h2, h3 { letter-spacing: .02em; }
+.login-card h1 { font-size: 1.9em; }
+
+/* ボタン = 立体ブロック（上面ハイライト・下面の厚み・押下で沈む） */
+button {
+  border-radius: calc(var(--r-m) * .45);
+  border: 2px solid var(--border);
+  box-shadow: 0 4px 0 var(--mc-side), inset 0 1px 0 var(--mc-hi);
+  font-weight: 600;
+  position: relative;
+}
+button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 var(--mc-side), inset 0 1px 0 var(--mc-hi);
+  filter: brightness(1.05);
+}
+button:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--mc-side), inset 0 1px 0 var(--mc-hi);
+}
+button.primary {
+  background: var(--accent-strong);
+  border-color: rgba(0, 0, 0, .28);
+  color: var(--mc-ink);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .25);
+}
+button.ghost { box-shadow: inset 0 1px 0 var(--mc-hi); border-color: transparent; }
+button.ghost:hover { border-color: var(--border); }
+.tab.active {
+  background: var(--card-2);
+  border: 2px solid var(--border);
+  box-shadow: 0 3px 0 var(--mc-side), inset 0 1px 0 var(--mc-hi);
+}
+.tab { border-radius: calc(var(--r-m) * .45); font-weight: 600; }
+
+/* カード/パネル = 積み上げたブロック */
+.card, .login-card, .log-view, section {
+  border: 2px solid var(--border);
+  box-shadow: 0 5px 0 var(--mc-side), var(--shadow);
+}
+.card { border-radius: calc(var(--r-l) * .6); }
+.login-card { border-radius: calc(var(--r-xl) * .5); }
+.log-view { border-radius: calc(var(--r-l) * .6); }
+section { border-radius: var(--r-m); padding: .4em .9em .9em; background: var(--card); }
+section > h3 { margin-top: .4em; }
+
+/* 入力欄 = くぼんだブロック */
+input, select, textarea {
+  border: 2px solid var(--border);
+  border-radius: calc(var(--r-m) * .4);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .12);
+  background: var(--card-2);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--accent-ink);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .12), 0 0 0 3px var(--accent-soft);
+}
+
+/* テーブル: ヘッダをブロック帯に */
+th {
+  background: var(--card-2);
+  border-bottom: 2px solid var(--border);
+  text-transform: none;
+}
+tbody tr:hover { background: var(--accent-soft); }
+
+/* ログイン画面: 空をイメージした縦グラデーション + ドット装飾 */
+.login-view {
+  background:
+    radial-gradient(2px 2px at 20% 30%, var(--accent-soft) 40%, transparent 60%),
+    radial-gradient(2px 2px at 70% 60%, var(--accent-soft) 40%, transparent 60%),
+    radial-gradient(2px 2px at 40% 80%, var(--accent-soft) 40%, transparent 60%),
+    linear-gradient(180deg, var(--bg-soft) 0%, var(--bg) 100%);
+}
+.login-card { animation: bd-rise calc(var(--dur) * 1.6) var(--ease) both, bd-block-in .5s var(--ease) both; }
+@keyframes bd-block-in {
+  0% { opacity: 0; transform: translateY(18px) scale(.97); }
+  60% { opacity: 1; transform: translateY(-3px) scale(1.01); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 保存フィードバックをブロック風ピルに */
+.settings-flash {
+  border-radius: calc(var(--r-m) * .45);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .25);
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+
+/* 装飾的ラベルは選択不可（本文・ログ・入力は選択可能のまま） */
+.brand, .logo, .tab, .lang-btn, .settings-flash { user-select: none; }
+
+/* レスポンシブ: タブレット幅でカードを2列に */
+@media (max-width: 900px) and (min-width: 721px) {
+  .cards { grid-template-columns: repeat(3, 1fr); }
+}

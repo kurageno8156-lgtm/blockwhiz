@@ -98,7 +98,9 @@ test('GitHub: 不正な Client Secret ではログイン失敗', async (t) => {
   let r = await fetch(`${base}/auth/login`, { redirect: 'manual' });
   const cb1 = (await fetch(r.headers.get('location'), { redirect: 'manual' })).headers.get('location');
   const r3 = await fetch(cb1, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  // ブラウザ向けにログイン画面へリダイレクトし、ステージ別エラーコードを返す
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /\/\?login_error=tokenExchangeFailed/);
   assert.equal(r3.headers.get('set-cookie'), null);
 });
 
@@ -121,7 +123,8 @@ test('OIDC confidential client: 誤った Secret は拒否・正しい Secret �
   let r = await fetch(`${bad.base}/auth/login`, { redirect: 'manual' });
   let cb = (await fetch(r.headers.get('location'), { redirect: 'manual' })).headers.get('location');
   let r3 = await fetch(cb, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenExchangeFailed/);
   // 正しいシークレットを初期設定に含める → 成功
   const good = await mk(SECRET);
   t.after(async () => { await good.app.close(); fs.rmSync(good.dataDir, { recursive: true, force: true }); });
@@ -309,7 +312,8 @@ test('鍵欠損・暗号文破損時は hasSecret=false でログインが安全
   const r = await fetch(`${base2}/auth/login`, { redirect: 'manual' });
   const cb = (await fetch(r.headers.get('location'), { redirect: 'manual' })).headers.get('location');
   const r3 = await fetch(cb, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenExchangeFailed/);
   assert.equal(r3.headers.get('set-cookie'), null);
 });
 
@@ -329,10 +333,13 @@ test('ログイン失敗時も Secret はログに漏れない', async (t) => {
   const r = await fetch(`${base}/auth/login`, { redirect: 'manual' });
   const cb = (await fetch(r.headers.get('location'), { redirect: 'manual' })).headers.get('location');
   const r3 = await fetch(cb, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenExchangeFailed/);
   const logs = app.bds.logs.map((l) => l.text).join('\n');
   assert.ok(!logs.includes(WRONG), 'wrong secret leaked in logs');
   assert.ok(!logs.includes(SECRET), 'expected secret leaked in logs');
+  // ステージ情報はログに残る（診断用・シークレットは含まない）
+  assert.ok(logs.includes('stage=exchange'), 'stage info missing in logs');
 });
 
 test('GitHub: state 不一致は拒否', async (t) => {
@@ -343,5 +350,39 @@ test('GitHub: state 不一致は拒否', async (t) => {
   const cb = r2.headers.get('location');
   const bad = cb.replace(/state=[^&]+/, 'state=forged');
   const r3 = await fetch(bad, { redirect: 'manual' });
-  assert.equal(r3.status, 401);
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=invalidState/);
+});
+
+test('ログイン失敗: ステージ別エラーコード（nonce 不一致→verify, provider error→providerDenied）', async (t) => {
+  // nonce 不一致 → verify ステージで失敗
+  const { base: base1 } = await setupOidc(t, { wrongNonce: true }, {}, {});
+  const r1 = await fetch(`${base1}/auth/login`, { redirect: 'manual' });
+  const cb1 = (await fetch(r1.headers.get('location'), { redirect: 'manual' })).headers.get('location');
+  const r3 = await fetch(cb1, { redirect: 'manual' });
+  assert.equal(r3.status, 302);
+  assert.match(r3.headers.get('location') || '', /login_error=tokenVerifyFailed/);
+  // プロバイダーからの error パラメータ → providerDenied
+  const { base: base2 } = await setupOidc(t, {}, {}, {});
+  const r4 = await fetch(`${base2}/auth/login`, { redirect: 'manual' });
+  const authUrl = new URL(r4.headers.get('location'));
+  const state = authUrl.searchParams.get('state');
+  const r5 = await fetch(`${base2}/auth/callback?error=access_denied&state=${state}`, { redirect: 'manual' });
+  assert.equal(r5.status, 302);
+  assert.match(r5.headers.get('location') || '', /login_error=providerDenied/);
+});
+
+test('言語設定: /api/settings で lang を保存・取得できる', async (t) => {
+  const { base } = await setupOidc(t, {}, {}, {});
+  const { cookie } = await doLoginFlow(base, null);
+  const save = await post(base, '/api/settings', { lang: 'en' }, { cookie, origin: 'http://127.0.0.1' });
+  assert.equal(save.status, 200);
+  const j = await save.json();
+  assert.equal(j.config.lang, 'en');
+  // 部分 PATCH: lang のみ送っても他設定は保持される
+  const save2 = await post(base, '/api/settings', { lang: 'ja' }, { cookie, origin: 'http://127.0.0.1' });
+  assert.equal((await save2.json()).config.lang, 'ja');
+  // 不正値は ja にフォールバック
+  const bad = await post(base, '/api/settings', { lang: 'fr' }, { cookie, origin: 'http://127.0.0.1' });
+  assert.equal((await bad.json()).config.lang, 'ja');
 });

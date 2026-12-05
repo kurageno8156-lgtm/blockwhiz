@@ -17,6 +17,13 @@
     if (u.radius) d.dataset.radius = u.radius;
     if (u.fontSize) d.dataset.fontsize = u.fontSize;
   } catch (_) {}
+  try {
+    var lang = localStorage.getItem('bd-lang');
+    if (lang === 'ja' || lang === 'en') {
+      d.lang = lang;
+      d.dataset.lang = lang;
+    }
+  } catch (_) {}
 })();
 </script>
 </head>

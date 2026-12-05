@@ -191,9 +191,12 @@ export async function createApp(options = {}) {
     }
 
     // --- OIDC / OAuth ---
+    // ブラウザ向けエンドポイントの失敗は JSON ではなくログイン画面へリダイレクトし、
+    // ユーザーにはローカライズ済みメッセージを表示する。詳細はサーバーログのみに残す。
+    const loginErrorRedirect = (res2, key) => redirect(res2, `/?login_error=${encodeURIComponent(key)}`);
     if (method === 'GET' && pathname === '/auth/login') {
       const auth = resolveAuth(cfg, providerOverrides);
-      if (!cfg.oidcClientId || (auth.kind === 'oidc' && !auth.issuer)) return err(400, 'oidcNotConfigured');
+      if (!cfg.oidcClientId || (auth.kind === 'oidc' && !auth.issuer)) return loginErrorRedirect(res, 'oidcNotConfigured');
       try {
         const nonce = randomToken();
         const { verifier, challenge } = generatePkce();
@@ -208,35 +211,49 @@ export async function createApp(options = {}) {
         }
         return redirect(res, url);
       } catch (e) {
-        return err(502, 'loginFailed');
+        bds._push('error', `login start fail: ${e.message}`, 'system');
+        return loginErrorRedirect(res, 'discoveryFailed');
       }
     }
     if (method === 'GET' && pathname === '/auth/callback') {
       const code = url.searchParams.get('code');
       const state = url.searchParams.get('state');
       const providerError = url.searchParams.get('error');
-      if (providerError) return err(401, 'loginFailed');
+      if (providerError) return loginErrorRedirect(res, 'providerDenied');
       const pending = state && sessions.consumeAuth(state);
-      if (!pending || !code) return err(401, 'loginFailed');
+      if (!pending || !code) return loginErrorRedirect(res, 'invalidState');
+      let stage = 'validate';
       try {
         assertRedirectUri(pending.redirectUri, `http://127.0.0.1:${cfg.port}/auth/callback`);
         const auth = resolveAuth(cfg, providerOverrides);
         const clientSecret = currentClientSecret();
         let claims, tokens;
         if (auth.kind === 'oauth') {
+          stage = 'exchange';
           tokens = await exchangeGithubCode(auth, { code, verifier: pending.verifier, redirectUri: pending.redirectUri, clientSecret });
+          stage = 'userinfo';
           claims = await fetchGithubUser(auth, { accessToken: tokens.access_token });
         } else {
+          stage = 'discovery';
           const meta = await getDiscovery(auth.issuer);
+          stage = 'exchange';
           tokens = await exchangeCode(meta, { code, verifier: pending.verifier, redirectUri: pending.redirectUri, clientId: auth.clientId, clientSecret });
+          stage = 'verify';
           claims = await verifyIdToken(meta, tokens.id_token, { clientId: auth.clientId, nonce: pending.nonce });
         }
+        stage = 'session';
         const sid = sessions.createSession(claims, { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires_in: tokens.expires_in });
         bds._push('info', `login ok sub=${claims.sub || 'unknown'}`, 'system');
         return redirect(res, '/', { 'set-cookie': sessions.cookieFor(sid, false) });
       } catch (e) {
-        bds._push('error', `login fail: ${e.message}`, 'system');
-        return err(401, 'loginFailed');
+        // e.message は HTTP ステータスや検証エラーのみ（Secret/トークンは含まない）
+        bds._push('error', `login fail stage=${stage}: ${e.message}`, 'system');
+        const key = stage === 'exchange' ? 'tokenExchangeFailed'
+          : stage === 'verify' ? 'tokenVerifyFailed'
+          : stage === 'userinfo' ? 'userInfoFailed'
+          : stage === 'discovery' ? 'discoveryFailed'
+          : 'loginFailed';
+        return loginErrorRedirect(res, key);
       }
     }
     if (method === 'POST' && pathname === '/auth/logout') {
