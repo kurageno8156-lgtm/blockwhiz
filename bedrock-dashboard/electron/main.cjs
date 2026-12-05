@@ -15,14 +15,29 @@ async function boot() {
   const dataDir = app.getPath('userData');
   const { createApp } = await import('../src/app.mjs');
   const { createElectronTokenStore } = await import('../src/tokens.mjs');
-  const tokenStore = safeStorage.isEncryptionAvailable()
+  const { createFileSecretStore, createUnavailableSecretStore } = await import('../src/secrets.mjs');
+  // Linux で libsecret/kwallet が無い場合、safeStorage は 'basic_text'
+  // バックエンド（実質無暗号）を選び得る。isEncryptionAvailable() だけでは
+  // 検出できないため、バックエンド名も確認してフェイルクローズする。
+  const backend = typeof safeStorage.getSelectedStorageBackend === 'function'
+    ? safeStorage.getSelectedStorageBackend() : '';
+  const encryptionAvailable = safeStorage.isEncryptionAvailable() && backend !== 'basic_text';
+  const tokenStore = encryptionAvailable
     ? createElectronTokenStore(safeStorage)
     : null;
   serverApp = await createApp({
     dataDir,
     tokenStore,
+    // OS の暗号化ストレージが使えない場合、Client Secret の保存は
+    // 平文・実質無暗号フォールバックせず安全に失敗させる。
+    secretStore: encryptionAvailable
+      ? createFileSecretStore(tokenStore, dataDir)
+      : createUnavailableSecretStore(),
     appVersion: app.getVersion(),
-    persistSessions: true,
+    // セッションには IdP の refresh_token 等の bearer 資格情報が含まれる。
+    // OS 暗号化が使えない場合は永続化せずメモリのみに留める（再起動で再ログイン）。
+    // ローカル AES 鍵と暗号文が同居する弱い保護で資格情報を残さないためのフェイルクローズ。
+    persistSessions: encryptionAvailable,
   });
   const { port } = await serverApp.listen();
   win = new BrowserWindow({

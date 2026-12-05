@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { effectiveIssuer } from './providers.mjs';
 
 export function defaultDataDir() {
   return process.env.BEDROCK_DASHBOARD_DATA_DIR
@@ -15,8 +16,10 @@ export const DEFAULT_CONFIG = {
   host: '127.0.0.1',
   port: 3217,
   // OIDC (generic discovery provider)
+  authProvider: 'custom',   // custom | google | microsoft | github
   oidcIssuer: '',
   oidcClientId: '',
+  oidcTenant: '',           // Microsoft Entra ID のテナント（common/organizations/consumers/ID）
   // BDS local mode
   bdsDir: path.join(os.homedir(), 'bedrock-server'),
   // Commands
@@ -41,10 +44,12 @@ export function loadConfig(dataDir) {
   for (const [k, allowed] of Object.entries({
     uiTheme: ['soft', 'light', 'dark'], uiMotionLevel: ['low', 'normal', 'high'],
     uiRadius: ['standard', 'large', 'max'], uiFontSize: ['small', 'normal', 'large'],
+    authProvider: ['custom', 'google', 'microsoft', 'github'],
   })) {
     if (!allowed.includes(cfg[k])) cfg[k] = DEFAULT_CONFIG[k];
   }
   cfg.uiMotion = !!cfg.uiMotion;
+  if (!/^[A-Za-z0-9.\-]{0,128}$/.test(cfg.oidcTenant || '')) cfg.oidcTenant = '';
   return { cfg, file };
 }
 
@@ -60,8 +65,11 @@ export function saveConfig(file, cfg) {
 export function publicConfig(cfg) {
   return {
     host: cfg.host, port: cfg.port,
-    oidcIssuer: cfg.oidcIssuer, oidcClientId: cfg.oidcClientId,
-    oidcConfigured: !!(cfg.oidcIssuer && cfg.oidcClientId),
+    authProvider: cfg.authProvider || 'custom',
+    oidcIssuer: effectiveIssuer(cfg) || cfg.oidcIssuer,
+    oidcClientId: cfg.oidcClientId,
+    oidcTenant: cfg.oidcTenant || '',
+    oidcConfigured: !!(cfg.oidcClientId && (cfg.authProvider === 'github' || effectiveIssuer(cfg))),
     bdsDir: cfg.bdsDir,
     allowRawCommands: !!cfg.allowRawCommands,
     lang: cfg.lang,
@@ -72,13 +80,14 @@ export function publicConfig(cfg) {
 
 // 設定更新。許可キーのみ。rconPassword は空文字で「変更なし」。
 export function applyConfigPatch(cfg, patch) {
-  const allowed = ['host','port','oidcIssuer','oidcClientId','bdsDir','allowRawCommands','lang',
+  const allowed = ['host','port','authProvider','oidcIssuer','oidcClientId','oidcTenant','bdsDir','allowRawCommands','lang',
     'uiTheme','uiMotion','uiMotionLevel','uiRadius','uiFontSize'];
   const ENUMS = {
     uiTheme: ['soft', 'light', 'dark'],
     uiMotionLevel: ['low', 'normal', 'high'],
     uiRadius: ['standard', 'large', 'max'],
     uiFontSize: ['small', 'normal', 'large'],
+    authProvider: ['custom', 'google', 'microsoft', 'github'],
   };
   const next = { ...cfg };
   for (const k of allowed) {
@@ -91,6 +100,9 @@ export function applyConfigPatch(cfg, patch) {
     } else if (ENUMS[k]) {
       // 列挙値以外は拒否（既存値を維持）
       if (ENUMS[k].includes(v)) next[k] = v;
+    } else if (k === 'oidcTenant') {
+      // Entra テナント: 英数・ドット・ハイフンのみ（URL/パス混入を防ぐ）
+      if (/^[A-Za-z0-9][A-Za-z0-9.\-]{0,127}$/.test(String(v))) next[k] = String(v);
     } else if (k === 'host') {
       // LAN 公開を防ぐためループバックのみ許可
       next[k] = ['127.0.0.1', 'localhost', '::1'].includes(String(v)) ? String(v) : '127.0.0.1';

@@ -18,16 +18,28 @@ export class SessionStore {
   }
 
   _load() {
+    let hasLegacy = false;
     try {
       const raw = JSON.parse(fs.readFileSync(this.persistFile, 'utf8'));
       for (const [sid, s] of Object.entries(raw.sessions || {})) {
         if (!this.tokenStore) continue; // 永続化は tokenStore 必須
         try {
-          const tokens = this.tokenStore.decrypt(JSON.parse(s.enc));
-          this.sessions.set(sid, { ...s, tokens, enc: undefined });
+          const dec = JSON.parse(this.tokenStore.decrypt(JSON.parse(s.enc)));
+          if (dec && typeof dec === 'object' && 'claims' in dec) {
+            // 新形式: claims+tokens をまとめて暗号化
+            this.sessions.set(sid, { ...s, claims: dec.claims ?? s.claims, tokens: dec.tokens || {}, enc: undefined });
+          } else {
+            // 旧形式: enc は tokens のみ、claims は平文フィールド（既存データを保持）
+            this.sessions.set(sid, { ...s, tokens: dec, enc: undefined });
+            hasLegacy = true;
+          }
         } catch (_) { /* 復号失敗は破棄 */ }
       }
     } catch (_) { /* first run */ }
+    // 旧形式が1件でもあれば、メモリ上の全セッションを新形式で原子的に書き戻す。
+    // _save は tmp+rename のため、クラッシュしても旧ファイルは rename 完了まで無傷。
+    // 書き込み失敗時は旧ファイルがそのまま残り、次回起動で再試行される。
+    if (hasLegacy) this._save();
   }
 
   _save() {
@@ -35,7 +47,12 @@ export class SessionStore {
     try {
       const sessions = {};
       for (const [sid, s] of this.sessions) {
-        sessions[sid] = { ...s, tokens: undefined, enc: JSON.stringify(this.tokenStore.encrypt(JSON.stringify(s.tokens || {}))) };
+        // claims(PII) と tokens(bearer資格情報) をまとめて暗号化し、
+        // ファイルには sid/期限などの非機密メタデータのみ残す
+        sessions[sid] = {
+          ...s, claims: undefined, tokens: undefined,
+          enc: JSON.stringify(this.tokenStore.encrypt(JSON.stringify({ claims: s.claims, tokens: s.tokens || {} }))),
+        };
       }
       fs.mkdirSync(path.dirname(this.persistFile), { recursive: true });
       const tmp = this.persistFile + '.tmp';
@@ -44,9 +61,9 @@ export class SessionStore {
     } catch (_) { /* 永続化失敗は致命的でない */ }
   }
 
-  beginAuth({ nonce, verifier, challenge, redirectUri }) {
+  beginAuth({ nonce, verifier, challenge, redirectUri, provider }) {
     const state = crypto.randomBytes(24).toString('base64url');
-    this.pending.set(state, { nonce, verifier, challenge, redirectUri, createdAt: this.now() });
+    this.pending.set(state, { nonce, verifier, challenge, redirectUri, provider, createdAt: this.now() });
     this._sweepPending();
     return state;
   }

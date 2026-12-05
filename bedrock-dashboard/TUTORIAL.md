@@ -116,18 +116,73 @@ BlockWhiz 本体とは**別のアプリ**です。BlockWhiz のデータや設�
   - バックアップは**ローカルファイルのコピー**です。BDS 停止中に実行することを推奨します（実行中のワールドは不整合になる可能性があります）
   - バックアップの自動削除・世代管理は未実装です。必要に応じて手動で整理してください
 
-## Step 11: OIDC ログインの設定と、未設定時の動作
+## Step 11: ログイン認証の設定（外部認証プロバイダー）
 
-- **操作場所**: 「設定」タブ →「OIDC 認証」セクション
-- **操作内容**:
-  - OIDC プロバイダーの `Issuer URL` と `Client ID` を入力して「保存」→ アプリを再起動
-  - 設定後、起動時にプロバイダーのログイン画面へリダイレクトされます
+- **操作場所**: 「設定」タブ →「認証」セクション（未設定時はログイン画面のセットアップフォーム）
+- **対応プロバイダー**: Google / Microsoft Entra ID / GitHub / 汎用 OIDC（Discovery 対応）
+- **基本の流れ**:
+  1. プロバイダーを選択
+  2. 各プロバイダーでアプリ（OAuth クライアント）を登録し、Client ID（と必要に応じて Client Secret）を取得
+  3. プロバイダー側に **Callback URL** を登録（画面に表示される `http://127.0.0.1:3217/auth/callback`。ポートが変わった場合は表示されている値をそのまま使ってください）
+  4. 「認証」セクションに Client ID / Client Secret を入力して「認証設定を保存」
+  5. 「接続テスト」で疎通を確認 → ログアウトして再ログインで動作確認
 - **成功したときの状態**: 認証成功後、ユーザー名が画面右上に表示され、ログアウトボタンが使える
 - **注意点**:
-  - **OIDC ログインはダッシュボードへのアクセス認証であり、Minecraft/Xbox アカウントでのログインではありません**
-  - **未設定の場合**: OIDC を設定しなくてもアプリは起動し、ダッシュボード機能はそのまま使えます（ローカル用途向けの設計です）
-  - このアプリは Authorization Code Flow + PKCE を使用し、クライアントシークレットを必要としません。対応プロバイダーは OIDC Discovery に対応した汎用的なものです
-  - 実際の OIDC プロバイダーとの接続は、利用者自身が発行した認証情報を設定してください。このアプリに認証情報は含まれていません
+  - **このログインはダッシュボードへのアクセス認証であり、Minecraft/Xbox アカウントでのログインではありません**
+  - **未設定の場合**: 認証を設定しなくてもアプリは起動し、ダッシュボード機能はそのまま使えます（ローカル用途向けの設計です）
+  - 認証方式は Authorization Code Flow + PKCE（S256）+ state/nonce 検証です
+  - Client Secret は保存後に画面へ再表示されません。設定ファイルにも平文では保存されず、OS の暗号化ストレージ（Windows: DPAPI / macOS: Keychain / Linux: libsecret 等）で暗号化して保管します。OS の暗号化が使えない環境（例: Linux でキーリング未導入、開発用の `npm start` 起動）では Secret の保存自体が拒否されます（平文保存はしません。この場合はパッケージ版アプリをご利用ください）
+  - 認証設定は **初回設定（未ログイン）のみ無認証で保存できます**。一度設定されると、以降の変更・削除は必ずログイン後の「設定」タブから行います（ローカルの別プログラムによる認証先のすり替えを防ぐため）
+  - 設定を間違えてログインできなくなった場合は、データフォルダー（Windows: `%APPDATA%/Bedrock Dashboard`、その他: `~/.bedrock-dashboard`）の `config.json` と `secrets.enc.json` を削除してから再起動すると初期状態に戻ります
+  - 「認証設定を削除」でプロバイダー・Client ID・Secret をすべて削除し、既存セッションも無効になります
+  - 実際の URL・設定項目は各プロバイダーの公式ドキュメントに従ってください（設定画面の「プロバイダー公式ドキュメント」リンクから確認できます）
+
+### プロバイダー別の設定手順
+
+#### Google
+
+1. [Google Cloud Console](https://console.cloud.google.com/) でプロジェクトを作成または選択
+2. 「APIとサービス」→「認証情報」→「認証情報を作成」→「OAuth クライアント ID」
+3. アプリケーションの種類は **「デスクトップ アプリ」** または **「ウェブ アプリケーション」** を選択
+   - ウェブ アプリケーションの場合: 「承認済みのリダイレクト URI」に Callback URL を追加
+   - デスクトップ アプリの場合: Client Secret は発行されません（PKCE のみで動作します）
+4. 表示された **クライアント ID**（とウェブアプリの場合は **クライアント シークレット**）をコピー
+5. Dashboard の「認証」でプロバイダー「Google」を選び、Client ID / Secret を入力して保存
+- 参考: https://developers.google.com/identity/openid-connect/openid-connect
+
+#### Microsoft Entra ID
+
+1. [Microsoft Entra 管理センター](https://entra.microsoft.com/) で「アプリの登録」→「新規登録」
+2. 名前を入力し、「リダイレクト URI」のプラットフォームに **「モバイルとデスクトップ アプリケーション」** を選んで Callback URL（`http://127.0.0.1:3217/auth/callback`）を追加
+   - 「Web」プラットフォームは HTTPS 必須のため、ローカルアプリでは「モバイルとデスクトップ」を使います
+3. 登録後の「概要」で **アプリケーション (クライアント) ID** をコピー
+4. 「証明書とシークレット」→「新しいクライアント シークレット」で Secret を発行（値は作成時に一度だけ表示されます）
+5. Dashboard の「認証」でプロバイダー「Microsoft Entra ID」を選択
+   - **Tenant**: `organizations`（組織アカウントのみ）/ `common`（個人+組織）/ `consumers`（個人のみ）/ テナント ID またはドメイン名
+   - Client ID / Secret を入力して保存
+- 参考: https://learn.microsoft.com/entra/identity-platform/quickstart-register-app
+
+#### GitHub
+
+1. GitHub の「Settings」→「Developer settings」→「OAuth Apps」→「New OAuth App」
+2. **Authorization callback URL** に Callback URL を正確に入力（ポート番号まで一致が必要）
+3. 作成後のページで **Client ID** を確認し、「Generate a new client secret」で Secret を発行
+4. Dashboard の「認証」でプロバイダー「GitHub」を選び、Client ID / Secret を入力して保存
+- GitHub は OIDC ではなく OAuth2 のため、プロフィールは `/user` API から取得します（ID Token の署名検証は行われません。state + PKCE で保護されます）
+- 参考: https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
+
+#### 汎用 OIDC（Discovery 対応）
+
+1. プロバイダーの Issuer URL（`/.well-known/openid-configuration` を返すもの）を「Issuer URL」に入力
+2. Client ID（公開クライアントなら Secret 不要、 confidential client なら Secret も）を入力して保存
+3. 「接続テスト」で Discovery ドキュメントの取得を確認できます
+
+### Client Secret の漏洩防止
+
+- Secret は設定画面のパスワード欄にのみ入力し、保存後は画面・API・ログ・config.json のいずれにも平文で残りません
+- リポジトリに `.env` や認証情報をコミットしないでください（`.gitignore` で除外済み）
+- 共有 PC では OS ユーザーアカウントを分けるか、利用後に「認証設定を削除」してください
+- 心当たりのない場所に Secret を貼らないでください。このアプリは Secret を外部へ送信しません（各プロバイダーのトークンエンドポイントとのみ通信します）
 
 ## Step 12: トラブル時の確認方法
 
