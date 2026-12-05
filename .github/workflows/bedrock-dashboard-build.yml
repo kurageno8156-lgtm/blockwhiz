@@ -31,10 +31,9 @@ jobs:
       - name: SHA256
         shell: pwsh
         run: |
-          Get-ChildItem dist/*.{exe,msi} -ErrorAction SilentlyContinue | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$($_.Name)  $h" | Out-File -Append -Encoding utf8 dist/SHA256SUMS.txt
-          }
+          $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe','.msi','.AppImage','.deb','.dmg' }
+          $lines = foreach ($f in $files) { "{0}  {1}" -f $f.Name, (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower() }
+          $lines | Set-Content -Encoding utf8 dist/SHA256SUMS.txt
           Get-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
