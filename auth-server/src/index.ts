@@ -73,10 +73,15 @@ export async function start(): Promise<RunningServer> {
   const purgeDays = Number(process.env.ACCOUNT_PURGE_DAYS ?? '30');
   if (Number.isFinite(purgeDays) && purgeDays > 0) {
     const runPurge = async () => {
+      // shutdown 開始後は新規実行しない（closeDb 後の DB に触れないようにする）
+      if (shuttingDown) return;
       try {
         const n = await purgeDeletedUsers(purgeDays);
         if (n > 0) console.log(`[craftmate-auth] purged ${n} deleted account(s)`);
-      } catch (e) { console.error('[craftmate-auth] purge failed:', (e as Error).message); }
+      } catch (e) {
+        // shutdown 中の closeDb 競合による失敗はログを抑制する
+        if (!shuttingDown) console.error('[craftmate-auth] purge failed:', (e as Error).message);
+      }
     };
     void runPurge();
     purgeTimer = setInterval(() => void runPurge(), 24 * 60 * 60 * 1000).unref();

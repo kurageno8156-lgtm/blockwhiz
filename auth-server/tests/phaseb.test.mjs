@@ -221,7 +221,7 @@ await test('shutdown clears the purge interval', async () => {
   const purgeTimers = [];
   globalThis.setInterval = (fn, ms, ...rest) => {
     const t = origSetInterval(fn, ms, ...rest);
-    if (ms === 24 * 60 * 60 * 1000) purgeTimers.push(t);
+    if (ms === 24 * 60 * 60 * 1000) purgeTimers.push({ timer: t, fn });
     return t;
   };
   let running;
@@ -232,10 +232,24 @@ await test('shutdown clears the purge interval', async () => {
     globalThis.setInterval = origSetInterval;
   }
   assert.equal(purgeTimers.length, 1, 'expected exactly one purge interval');
-  assert.equal(purgeTimers[0]._destroyed, false);
+  assert.equal(purgeTimers[0].timer._destroyed, false);
   await running.shutdown('test-purge-timer');
   // shutdown 後は clearInterval 済み → purge は二度と発火しない
-  assert.equal(purgeTimers[0]._destroyed, true);
+  assert.equal(purgeTimers[0].timer._destroyed, true);
+
+  // 念のため: クリア済みでもコールバックを直接呼んだ場合、
+  // shuttingDown ガードにより purgeDeletedUsers（closeDb 済み DB）は実行されない。
+  // ガードがなければ 'purge failed' が console.error に出るはず。
+  const origError = console.error;
+  const errors = [];
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    purgeTimers[0].fn(); // () => void runPurge()
+    await new Promise((r) => setTimeout(r, 300)); // runPurge の完了を待つ
+  } finally {
+    console.error = origError;
+  }
+  assert.ok(!errors.some((m) => m.includes('purge failed')), `purge ran after shutdown: ${errors.join(' | ')}`);
 });
 
 // ---------- 7. セキュリティヘッダー ----------
