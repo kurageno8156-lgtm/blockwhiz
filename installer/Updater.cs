@@ -636,7 +636,7 @@ namespace CraftMateUpdater
             if (installer != null) return installer;
             throw new InvalidDataException(
                 "このリリースには自動更新用のパッケージがありません。" +
-                "https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest から手動で更新してください。");
+                "https://github.com/kurageno8156-lgtm/blockwhiz/releases から手動で更新してください。");
         }
 
         private void DownloadPayload(BackgroundWorker worker, string url, string destination, string expectedSha256)
