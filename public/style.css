@@ -1465,6 +1465,7 @@ input:focus, textarea:focus, select:focus {
 .settings-nav-item.active,
 .settings-nav-item[aria-current="true"] {
   box-shadow:
+    inset 3px 0 0 var(--accent-blue),
     inset 0 2px 0 rgba(255, 255, 255, .16),
     inset 0 -2px 0 rgba(0, 0, 0, .3),
     0 2px 0 rgba(0, 0, 0, .35);
