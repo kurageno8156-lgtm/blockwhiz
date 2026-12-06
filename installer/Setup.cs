@@ -374,9 +374,6 @@ namespace CraftMateSetup
         private PictureBox _picAppIcon;
 
         private const string CurrentVersion = "1.6.3";
-        // releases/latest は bedrock-dashboard 等の別アプリリリースを
-        // 返し得るため、一覧から BlockWhiz タグ（vX.Y.Z）のみを選択する。
-        private const string GitHubApiUrl = "https://api.github.com/repos/kurageno8156-lgtm/blockwhiz/releases?per_page=30";
         // ダウンロード URL は固定しない。リリース構成が変わっても
         // 最新リリースのアセットから実行時に解決する（app_payload.zip 廃止済み）。
 
@@ -531,35 +528,8 @@ namespace CraftMateSetup
         /// </summary>
         private static string FetchLatestBlockWhizReleaseJson()
         {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubApiUrl);
-            req.UserAgent = "CraftMateSetup";
-            req.Timeout = 30000;
-            req.ReadWriteTimeout = 30000;
-            string json;
-            using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-            using (StreamReader reader = new StreamReader(res.GetResponseStream()))
-            {
-                json = reader.ReadToEnd();
-            }
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = 8 * 1024 * 1024;
-            ArrayList list = serializer.DeserializeObject(json) as ArrayList;
-            if (list == null) return null;
-            foreach (object item in list)
-            {
-                Dictionary<string, object> candidate = item as Dictionary<string, object>;
-                if (candidate == null) continue;
-                object draftObj, prereleaseObj, tagObj;
-                if (candidate.TryGetValue("draft", out draftObj) && draftObj is bool && (bool)draftObj) continue;
-                if (candidate.TryGetValue("prerelease", out prereleaseObj) && prereleaseObj is bool && (bool)prereleaseObj) continue;
-                if (!candidate.TryGetValue("tag_name", out tagObj)) continue;
-                if (!System.Text.RegularExpressions.Regex.IsMatch(
-                        Convert.ToString(tagObj) ?? String.Empty,
-                        "^v\\d+\\.\\d+\\.\\d+$",
-                        System.Text.RegularExpressions.RegexOptions.CultureInvariant)) continue;
-                return serializer.Serialize(candidate);
-            }
-            return null;
+            return CraftMateRelease.ReleasePagination.FetchLatestStableReleaseJson(
+                "kurageno8156-lgtm/blockwhiz", "CraftMateSetup");
         }
 
         // アップデート確認
@@ -677,13 +647,7 @@ namespace CraftMateSetup
             sha256 = null;
             string json = _latestReleaseJson;
             if (string.IsNullOrEmpty(json))
-            {
-                try
-                {
-                    json = FetchLatestBlockWhizReleaseJson();
-                }
-                catch { return null; }
-            }
+                json = FetchLatestBlockWhizReleaseJson();
             if (string.IsNullOrEmpty(json)) return null;
 
             const string nameMarker = "\"name\":\"";
