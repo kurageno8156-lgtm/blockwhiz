@@ -799,6 +799,13 @@ body {
   .settings-dialog-wide .settings-footer { padding: 12px 16px 14px; }
 }
 @media (max-width: 480px) {
+  .header { flex-wrap: wrap; row-gap: 8px; }
+  .header-actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
   .settings-fields, .connection-cards { grid-template-columns: 1fr; }
   .settings-field-wide { grid-column: auto; }
   .settings-tools { grid-template-columns: 1fr; }
