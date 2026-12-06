@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 import { config } from './config.js';
@@ -34,7 +37,7 @@ export async function initDb() {
     await pglite.waitReady;
     driver = 'pglite';
   }
-  await exec(SCHEMA);
+  await runMigrations();
 }
 
 export function dbDriver(): Driver { return driver; }
@@ -72,13 +75,14 @@ export async function exec(sql: string) {
   if (driver === 'pglite' && pglite) { await pglite.exec(sql); return; }
   await base().query(sql);
 }
-// トランザクション: fn 内で t.query を使用
-export async function tx<T>(fn: (t: { query: typeof query }) => Promise<T>): Promise<T> {
+// トランザクション: fn 内で t.query（単一文）/ t.exec（複数文可）を使用
+export async function tx<T>(fn: (t: { query: typeof query; exec: (sql: string) => Promise<unknown> }) => Promise<T>): Promise<T> {
   if (driver === 'pglite' && pglite) {
     return pglite.transaction(async (t) => {
       const tq = async <R = any>(sql: string, params: any[] = []): Promise<R[]> =>
         (await t.query(sql, params)).rows as R[];
-      return fn({ query: tq as any });
+      const te = async (sql: string) => t.exec(sql);
+      return fn({ query: tq as any, exec: te });
     }) as Promise<T>;
   }
   if (driver === 'pg' && pool) {
@@ -87,7 +91,8 @@ export async function tx<T>(fn: (t: { query: typeof query }) => Promise<T>): Pro
       await client.query('BEGIN');
       const tq = async <R = any>(sql: string, params: any[] = []): Promise<R[]> =>
         (await client.query(sql, params)).rows as R[];
-      const result = await fn({ query: tq as any });
+      const te = async (sql: string) => client.query(sql);
+      const result = await fn({ query: tq as any, exec: te });
       await client.query('COMMIT');
       return result;
     } catch (e) {
@@ -99,118 +104,6 @@ export async function tx<T>(fn: (t: { query: typeof query }) => Promise<T>): Pro
   }
   throw new Error('DB not initialized');
 }
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email VARCHAR(320),                        -- 表示用。認証の根拠にしないため UNIQUE にしない（v2.2: メール一致での自動統合を行わない）
-  display_name VARCHAR(100) NOT NULL DEFAULT '',
-  avatar_url TEXT NOT NULL DEFAULT '',
-  status VARCHAR(20) NOT NULL DEFAULT 'active',
-  email_verified BOOLEAN NOT NULL DEFAULT false,
-  password_hash VARCHAR(255),                  -- メール+パスワード認証用。OAuth専用ユーザーは NULL
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_at TIMESTAMPTZ,
-  deletion_scheduled_at TIMESTAMPTZ
-);
-
-CREATE TABLE IF NOT EXISTS external_identities (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES users(id),
-  provider VARCHAR(20) NOT NULL,
-  provider_user_id VARCHAR(255) NOT NULL,
-  display_name VARCHAR(100) NOT NULL DEFAULT '',
-  email VARCHAR(320) NOT NULL DEFAULT '',
-  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE(provider, provider_user_id)
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES users(id),
-  token_family_id UUID NOT NULL,
-  refresh_token_hash VARCHAR(64) NOT NULL,
-  token_history JSONB NOT NULL DEFAULT '[]',
-  device_info JSONB NOT NULL DEFAULT '{}',
-  ip_address INET,
-  provider VARCHAR(32) NOT NULL DEFAULT 'google',  -- 発行時の認証方式（google/password等）
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ NOT NULL,
-  last_used_at TIMESTAMPTZ,
-  revoked_at TIMESTAMPTZ,
-  revoke_reason VARCHAR(50)
-);
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id) WHERE revoked_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_sessions_family ON sessions(token_family_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_refresh ON sessions(refresh_token_hash);
-
-CREATE TABLE IF NOT EXISTS oauth_flows (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  state VARCHAR(64) NOT NULL UNIQUE,
-  provider VARCHAR(20) NOT NULL,
-  code_verifier TEXT NOT NULL,
-  code_challenge VARCHAR(128) NOT NULL,
-  nonce VARCHAR(64),
-  token_code_challenge VARCHAR(128),          -- 第2PKCE（Desktop↔Auth Server）
-  client_state VARCHAR(128),                  -- Desktop 側 state（コールバックでエコー）
-  redirect_uri TEXT NOT NULL,
-  device_id VARCHAR(64),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ NOT NULL,
-  used_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_oauth_flows_expires ON oauth_flows(expires_at) WHERE used_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS oauth_codes (
-  code VARCHAR(64) PRIMARY KEY,
-  flow_id UUID NOT NULL REFERENCES oauth_flows(id),
-  user_id UUID NOT NULL REFERENCES users(id),
-  state VARCHAR(64) NOT NULL,
-  client_state VARCHAR(128),
-  redirect_uri TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ NOT NULL,
-  used_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_oauth_codes_expires ON oauth_codes(expires_at) WHERE used_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS email_tokens (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES users(id),
-  purpose VARCHAR(30) NOT NULL,               -- verify_email | reset_password | change_email
-  token_hash VARCHAR(64) NOT NULL,            -- SHA-256ハッシュのみ保存（平文は保存しない）
-  new_email VARCHAR(320),                     -- change_email 用の新アドレス
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ NOT NULL,
-  used_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose);
-CREATE INDEX IF NOT EXISTS idx_email_tokens_hash ON email_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_email_tokens_expires ON email_tokens(expires_at) WHERE used_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS audit_logs (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID REFERENCES users(id),
-  event VARCHAR(50) NOT NULL,
-  ip_address INET,
-  user_agent TEXT,
-  metadata JSONB NOT NULL DEFAULT '{}',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_event ON audit_logs(event, created_at DESC);
-
--- 既存DB向けマイグレーション（冪等）
-ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255);
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS provider VARCHAR(32) NOT NULL DEFAULT 'google';
--- メール認証ユーザー間でのみメールアドレスを一意にする。
--- OAuth専用ユーザー（password_hash IS NULL）は対象外のため、
--- 同一メールの OAuth アカウントと内部アカウントは自動統合されず共存できる。
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_credential_email
-  ON users (lower(email)) WHERE password_hash IS NOT NULL AND deleted_at IS NULL;
-`;
 
 // ---------- アカウント削除の物理削除 ----------
 // ソフトデリート（deleted_at 設定）から retentionDays 経過したユーザーを物理削除する。
@@ -249,6 +142,69 @@ export async function purgeDeletedUsers(retentionDays = 30): Promise<number> {
     }
     return ids.length;
   });
+}
+
+
+// ---------- スキーママイグレーション ----------
+// migrations/NNN_name.sql を番号順に適用し、schema_migrations に記録する。
+// 設計: docs/CLOUD_MIGRATION_PLAN.md §2
+// - 各マイグレーションはトランザクション内で実行（失敗時ロールバック）
+// - 適用済みは checksum で検証（改ざん検知）
+// - pg では pg_advisory_xact_lock で同時実行を直列化。
+//   INSERT の PRIMARY KEY 重複でも二重適用は防がれる（競合時は後着が失敗→再起動で回復）。
+const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+const MIGRATION_LOCK_KEY = 727001;
+
+interface MigrationFile { version: number; name: string; sql: string; checksum: string }
+
+function loadMigrationFiles(dir = MIGRATIONS_DIR): MigrationFile[] {
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.filter((n) => /^\d{3,}_.+\.sql$/.test(n)).sort().map((n) => {
+    const m = n.match(/^(\d+)_(.+)\.sql$/)!;
+    const sql = fs.readFileSync(path.join(dir, n), 'utf8');
+    return {
+      version: parseInt(m[1], 10), name: m[2], sql,
+      checksum: crypto.createHash('sha256').update(sql).digest('hex'),
+    };
+  });
+}
+
+export async function runMigrations(dir = MIGRATIONS_DIR): Promise<number[]> {
+  await exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INT PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    checksum VARCHAR(64) NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`);
+  const appliedNow: number[] = [];
+  for (const mig of loadMigrationFiles(dir)) {
+    const prev = await queryOne<{ checksum: string }>(
+      `SELECT checksum FROM schema_migrations WHERE version = $1`, [mig.version]);
+    if (prev) {
+      if (prev.checksum !== mig.checksum) {
+        throw new Error(`migration ${mig.version} (${mig.name}) checksum mismatch: applied=${prev.checksum} file=${mig.checksum}`);
+      }
+      continue;
+    }
+    try {
+      await tx(async (t) => {
+        if (driver === 'pg') await t.query(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_KEY})`);
+        await t.exec(mig.sql);
+        await t.query(
+          `INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)`,
+          [mig.version, mig.name, mig.checksum]);
+      });
+    } catch (e) {
+      // 同時起動の競合: 別インスタンスが先に適用した場合は冪等に読み飛ばす
+      const now = await queryOne<{ checksum: string }>(
+        `SELECT checksum FROM schema_migrations WHERE version = $1`, [mig.version]);
+      if (now && now.checksum === mig.checksum) continue;
+      throw e;
+    }
+    appliedNow.push(mig.version);
+  }
+  return appliedNow;
 }
 
 // ---------- ヘルパー ----------
