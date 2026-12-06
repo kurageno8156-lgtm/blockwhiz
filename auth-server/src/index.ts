@@ -38,14 +38,29 @@ export async function start(): Promise<RunningServer> {
 
   // Graceful Shutdown
   let shuttingDown = false;
+  let purgeTimer: ReturnType<typeof setInterval> | null = null;
   const shutdown = async (reason = 'shutdown') => {
     if (shuttingDown) return;
     shuttingDown = true;
+    // purge インターバルを先に止める（closeDb 後に発火して失敗ログを出さないように）
+    if (purgeTimer) { clearInterval(purgeTimer); purgeTimer = null; }
     console.log(`[craftmate-auth] ${reason} received, shutting down gracefully`);
     await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      // 猶予10秒で強制終了
-      setTimeout(() => { console.error('[craftmate-auth] forced exit after grace period'); process.exit(1); }, 10000).unref();
+      // 猶予10秒で強制終了。close が先に完了した場合はタイマーを解除する
+      // （解除しないと unref 済みタイマーが後で発火し、テスト等の
+      //   インプロセス利用で process.exit(1) が遅延実行される）。
+      const forceExit = setTimeout(() => { console.error('[craftmate-auth] forced exit after grace period'); process.exit(1); }, 10000).unref();
+      const done = () => { clearTimeout(forceExit); resolve(); };
+      try {
+        server.close(done);
+      } catch (e) {
+        // server.close が同期 throw した場合でも shutdown を完了させる。
+        // 接続ドレインは諦め、ベストエフォートで残存接続を切断して cleanup へ進む。
+        console.error(`[craftmate-auth] server.close failed: ${(e as Error).message}`);
+        try { (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.(); } catch { /* ignore */ }
+        try { (server as unknown as { closeIdleConnections?: () => void }).closeIdleConnections?.(); } catch { /* ignore */ }
+        done();
+      }
     });
     try { await closeRedis(); } catch { /* ignore */ }
     try { await closeDb(); } catch { /* ignore */ }
@@ -58,13 +73,18 @@ export async function start(): Promise<RunningServer> {
   const purgeDays = Number(process.env.ACCOUNT_PURGE_DAYS ?? '30');
   if (Number.isFinite(purgeDays) && purgeDays > 0) {
     const runPurge = async () => {
+      // shutdown 開始後は新規実行しない（closeDb 後の DB に触れないようにする）
+      if (shuttingDown) return;
       try {
         const n = await purgeDeletedUsers(purgeDays);
         if (n > 0) console.log(`[craftmate-auth] purged ${n} deleted account(s)`);
-      } catch (e) { console.error('[craftmate-auth] purge failed:', (e as Error).message); }
+      } catch (e) {
+        // shutdown 中の closeDb 競合による失敗はログを抑制する
+        if (!shuttingDown) console.error('[craftmate-auth] purge failed:', (e as Error).message);
+      }
     };
     void runPurge();
-    setInterval(() => void runPurge(), 24 * 60 * 60 * 1000).unref();
+    purgeTimer = setInterval(() => void runPurge(), 24 * 60 * 60 * 1000).unref();
   }
 
   return { server, shutdown };

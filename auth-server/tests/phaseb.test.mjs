@@ -173,6 +173,85 @@ await test('graceful shutdown closes server and db cleanly', async () => {
   await assert.rejects(fetch('http://127.0.0.1:18993/ops/health'), 'server should refuse connections after shutdown');
 });
 
+// ---------- 6b. shutdown() は server.close 同期 throw でも完了する ----------
+// F-4 修正の検証: close が例外を投げても shutdown() が reject/hang せず完了すること。
+await test('shutdown completes even if server.close throws synchronously', async () => {
+  process.env.PORT = '18993';
+  process.env.BIND_HOST = '127.0.0.1';
+  process.env.PGLITE_DIR = path.join(root, '.test-data-phaseb-shutdown2');
+  delete process.env.NODE_ENV;
+  delete process.env.REDIS_URL;
+  delete process.env.DATABASE_URL;
+  process.env.GOOGLE_CLIENT_ID = 'test';
+  process.env.GOOGLE_CLIENT_SECRET = 'test';
+  process.env.AUTH_DEV_INSECURE_HTTP = '1';
+  process.env.AUTH_PUBLIC_URL = 'http://127.0.0.1:18993';
+
+  const { start } = await import('../dist/index.js');
+  const running = await start();
+  // server.close を同期 throw するよう差し替え（異常系を再現）
+  const origClose = running.server.close.bind(running.server);
+  running.server.close = () => { throw new Error('simulated close failure'); };
+  // shutdown() が例外を投げず完了すること（reject/hang しない）
+  await running.shutdown('test-close-throw');
+  // 冪等: 2回目の呼び出しも即座に return する
+  await running.shutdown('test-close-throw-2');
+  // close が throw したためサーバーは listen したまま。後続テストのため実際に閉じる
+  running.server.close = origClose;
+  try { running.server.closeAllConnections?.(); } catch { /* ignore */ }
+  await new Promise((resolve) => origClose(() => resolve()));
+});
+
+// ---------- 6c. shutdown() で purge インターバルが停止する ----------
+// purge 用 setInterval（24h）の ID が保持され、shutdown で clearInterval されることを検証。
+await test('shutdown clears the purge interval', async () => {
+  process.env.PORT = '18993';
+  process.env.BIND_HOST = '127.0.0.1';
+  process.env.PGLITE_DIR = path.join(root, '.test-data-phaseb-shutdown3');
+  delete process.env.NODE_ENV;
+  delete process.env.REDIS_URL;
+  delete process.env.DATABASE_URL;
+  process.env.GOOGLE_CLIENT_ID = 'test';
+  process.env.GOOGLE_CLIENT_SECRET = 'test';
+  process.env.AUTH_DEV_INSECURE_HTTP = '1';
+  process.env.AUTH_PUBLIC_URL = 'http://127.0.0.1:18993';
+
+  // start() 中の setInterval をフックし、24h 間隔の purge タイマーを捕捉する
+  const origSetInterval = globalThis.setInterval;
+  const purgeTimers = [];
+  globalThis.setInterval = (fn, ms, ...rest) => {
+    const t = origSetInterval(fn, ms, ...rest);
+    if (ms === 24 * 60 * 60 * 1000) purgeTimers.push({ timer: t, fn });
+    return t;
+  };
+  let running;
+  try {
+    const { start } = await import('../dist/index.js');
+    running = await start();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+  }
+  assert.equal(purgeTimers.length, 1, 'expected exactly one purge interval');
+  assert.equal(purgeTimers[0].timer._destroyed, false);
+  await running.shutdown('test-purge-timer');
+  // shutdown 後は clearInterval 済み → purge は二度と発火しない
+  assert.equal(purgeTimers[0].timer._destroyed, true);
+
+  // 念のため: クリア済みでもコールバックを直接呼んだ場合、
+  // shuttingDown ガードにより purgeDeletedUsers（closeDb 済み DB）は実行されない。
+  // ガードがなければ 'purge failed' が console.error に出るはず。
+  const origError = console.error;
+  const errors = [];
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    purgeTimers[0].fn(); // () => void runPurge()
+    await new Promise((r) => setTimeout(r, 300)); // runPurge の完了を待つ
+  } finally {
+    console.error = origError;
+  }
+  assert.ok(!errors.some((m) => m.includes('purge failed')), `purge ran after shutdown: ${errors.join(' | ')}`);
+});
+
 // ---------- 7. セキュリティヘッダー ----------
 await test('security headers present', async () => {
   const env = baseEnv({ PORT: '18996', BIND_HOST: '127.0.0.1' });

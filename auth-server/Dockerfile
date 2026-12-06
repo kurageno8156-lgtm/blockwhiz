@@ -20,6 +20,8 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+# マイグレーション SQL は dist/ から ../migrations で参照される
+COPY migrations ./migrations
 
 # data/ は MockMailer の outbox・開発用鍵の保存先。
 # 本番では環境変数で鍵を注入するため通常は空だが、
