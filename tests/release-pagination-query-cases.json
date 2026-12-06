@@ -1,0 +1,20 @@
+[
+  { "name": "canonical page and page size", "query": "?per_page=100&page=2", "accepted": true },
+  { "name": "canonical parameters in reversed order", "query": "?page=2&per_page=100", "accepted": true },
+  { "name": "exponent page", "query": "?per_page=100&page=2e0", "accepted": false },
+  { "name": "signed positive page", "query": "?per_page=100&page=+2", "accepted": false },
+  { "name": "negative page", "query": "?per_page=100&page=-2", "accepted": false },
+  { "name": "fullwidth page digit", "query": "?per_page=100&page=２", "accepted": false },
+  { "name": "leading zero page", "query": "?per_page=100&page=02", "accepted": false },
+  { "name": "leading zero page size", "query": "?per_page=0100&page=2", "accepted": false },
+  { "name": "empty page", "query": "?per_page=100&page=", "accepted": false },
+  { "name": "empty page size", "query": "?per_page=&page=2", "accepted": false },
+  { "name": "nonnumeric page", "query": "?per_page=100&page=two", "accepted": false },
+  { "name": "nonnumeric page size", "query": "?per_page=one&page=2", "accepted": false },
+  { "name": "page over signed 32-bit range", "query": "?per_page=100&page=2147483648", "accepted": false },
+  { "name": "page size over signed 32-bit range", "query": "?per_page=2147483648&page=2", "accepted": false },
+  { "name": "very large page", "query": "?per_page=100&page=999999999999999999999999999999999", "accepted": false },
+  { "name": "percent-encoded page digit", "query": "?per_page=100&page=%32", "accepted": false },
+  { "name": "percent-encoded page size digit", "query": "?per_page=%31%30%30&page=2", "accepted": false },
+  { "name": "extra leading question mark", "query": "??per_page=100&page=2", "accepted": false }
+]

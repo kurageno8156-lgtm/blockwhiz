@@ -8,6 +8,7 @@ const { fetchLatestBlockWhizRelease, getNextReleasePageUrl, MAX_RELEASE_PAGES, R
   await import('../dist/server/releaseAsset.js');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repository = 'kurageno8156-lgtm/blockwhiz';
+const queryCases = JSON.parse(fs.readFileSync(path.join(root, 'tests', 'release-pagination-query-cases.json'), 'utf8'));
 const release = (tag, extra = {}) => ({ tag_name: tag, draft: false, prerelease: false, ...extra });
 const page = (items, link = null, ok = true, status = 200) => ({
   ok, status,
@@ -81,6 +82,19 @@ test('malformed, unsafe, skipped, and duplicate next links reject', async (t) =>
     });
   }
   assert.throws(() => getNextReleasePageUrl('<https://api.github.com/repos/' + repository + '/releases?per_page=100&page=2>; rel="next", <https://api.github.com/repos/' + repository + '/releases?per_page=100&page=3>; rel="next"', repository, 1), /invalid page parameters|Conflicting/);
+});
+
+test('TypeScript Link query parser matches the shared cross-language ASCII integer cases', async (t) => {
+  for (const item of queryCases) {
+    await t.test(item.name, () => {
+      const link = `<https://api.github.com/repos/${repository}/releases${item.query}>; rel="next"`;
+      if (item.accepted) {
+        assert.notEqual(getNextReleasePageUrl(link, repository, 1), null);
+      } else {
+        assert.throws(() => getNextReleasePageUrl(link, repository, 1));
+      }
+    });
+  }
 });
 
 test('page cap fails closed even when earlier pages contained stable releases', async () => {

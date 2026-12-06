@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Web.Script.Serialization;
 using CraftMateRelease;
 
 internal static class ReleasePaginationTests
@@ -146,6 +148,26 @@ internal static class ReleasePaginationTests
         {
             ReleasePagination.GetNextPageUri("<https://api.github.com/repos/" + Repository + "/releases?per_page=100&page=2>; rel=\"next\"", Repository, 2);
         }, "rejects duplicate/current page links");
+
+        string queryCasesPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "release-pagination-query-cases.json");
+        JavaScriptSerializer queryCaseSerializer = new JavaScriptSerializer();
+        IEnumerable queryCases = queryCaseSerializer.DeserializeObject(File.ReadAllText(queryCasesPath)) as IEnumerable;
+        Assert(queryCases != null && !(queryCases is string), "loads the shared TypeScript/C# pagination query cases");
+        foreach (object queryCaseItem in queryCases)
+        {
+            Dictionary<string, object> queryCase = queryCaseItem as Dictionary<string, object>;
+            string query = Convert.ToString(queryCase["query"]);
+            string caseName = Convert.ToString(queryCase["name"]);
+            bool expectedAccepted = Convert.ToBoolean(queryCase["accepted"]);
+            bool accepted = false;
+            try
+            {
+                string link = "<https://api.github.com/repos/" + Repository + "/releases" + query + ">; rel=\"next\"";
+                accepted = ReleasePagination.GetNextPageUri(link, Repository, 1) != null;
+            }
+            catch (InvalidDataException) { accepted = false; }
+            Assert(accepted == expectedAccepted, "C# query acceptance matches the shared case: " + caseName);
+        }
 
         int boundedCalls = 0;
         ThrowsInvalidData(delegate

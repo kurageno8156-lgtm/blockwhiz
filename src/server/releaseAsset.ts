@@ -92,6 +92,13 @@ function isValidRepository(repository: string): boolean {
   return repository.split('/').every(part => part !== '.' && part !== '..');
 }
 
+function parseCanonicalPageInteger(value: string | undefined): number | null {
+  if (value === undefined || !/^(0|[1-9][0-9]*)$/.test(value)) return null;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed > 2147483647) return null;
+  return parsed;
+}
+
 export function getNextReleasePageUrl(linkHeader: string | null, repository: string, currentPage: number): string | null {
   if (!linkHeader) return null;
   let nextUrl: URL | null = null;
@@ -111,12 +118,25 @@ export function getNextReleasePageUrl(linkHeader: string | null, repository: str
         candidate.pathname !== `/repos/${repository}/releases`) {
       throw new Error('GitHub pagination link is outside the allowed API endpoint.');
     }
-    const params = [...candidate.searchParams.entries()];
-    const pageSizes = candidate.searchParams.getAll('per_page');
-    const pages = candidate.searchParams.getAll('page');
-    const page = Number(pages[0]);
-    if (params.length !== 2 || pageSizes.length !== 1 || pages.length !== 1 ||
-        pageSizes[0] !== String(RELEASE_PAGE_SIZE) || !Number.isInteger(page) || page !== currentPage + 1) {
+    const queryValues = new Map<string, string>();
+    let validQuery = true;
+    for (const parameter of candidate.search.slice(1).split('&')) {
+      const separator = parameter.indexOf('=');
+      if (separator < 0 || parameter.indexOf('=', separator + 1) >= 0) {
+        validQuery = false;
+        break;
+      }
+      const key = parameter.slice(0, separator);
+      if ((key !== 'per_page' && key !== 'page') || queryValues.has(key)) {
+        validQuery = false;
+        break;
+      }
+      queryValues.set(key, parameter.slice(separator + 1));
+    }
+    const pageSize = parseCanonicalPageInteger(queryValues.get('per_page'));
+    const page = parseCanonicalPageInteger(queryValues.get('page'));
+    if (!validQuery || queryValues.size !== 2 ||
+        pageSize !== RELEASE_PAGE_SIZE || page !== currentPage + 1) {
       throw new Error('GitHub pagination link has invalid page parameters.');
     }
     if (nextUrl && nextUrl.href !== candidate.href) throw new Error('Conflicting next pages in GitHub Link header.');

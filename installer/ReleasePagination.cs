@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
@@ -170,7 +171,9 @@ namespace CraftMateRelease
         {
             perPage = 0;
             page = 0;
-            string[] pairs = (query ?? String.Empty).TrimStart('?').Split('&');
+            string queryText = query ?? String.Empty;
+            if (!queryText.StartsWith("?", StringComparison.Ordinal)) return false;
+            string[] pairs = queryText.Substring(1).Split('&');
             if (pairs.Length != 2) return false;
             bool hasSize = false;
             bool hasPage = false;
@@ -178,11 +181,18 @@ namespace CraftMateRelease
             {
                 string[] parts = pair.Split('=');
                 if (parts.Length != 2) return false;
-                if (parts[0] == "per_page" && !hasSize && Int32.TryParse(parts[1], out perPage)) hasSize = true;
-                else if (parts[0] == "page" && !hasPage && Int32.TryParse(parts[1], out page)) hasPage = true;
+                if (parts[0] == "per_page" && !hasSize && TryParseCanonicalPageInteger(parts[1], out perPage)) hasSize = true;
+                else if (parts[0] == "page" && !hasPage && TryParseCanonicalPageInteger(parts[1], out page)) hasPage = true;
                 else return false;
             }
             return hasSize && hasPage;
+        }
+
+        private static bool TryParseCanonicalPageInteger(string value, out int result)
+        {
+            result = 0;
+            if (!Regex.IsMatch(value ?? String.Empty, "^(0|[1-9][0-9]*)$", RegexOptions.CultureInvariant)) return false;
+            return Int32.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out result);
         }
 
         private static bool HasRelation(string relations, string expected)
