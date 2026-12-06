@@ -1284,16 +1284,46 @@ const btnVoiceDiscard = document.getElementById('btn-voice-discard');
 const btnRecStop = document.getElementById('btn-rec-stop');
 const btnRecCancel = document.getElementById('btn-rec-cancel');
 
-let mediaRecorder = null;
-let mediaStream = null;
-let recordedChunks = [];
 let recTimerInterval = null;
 let recSeconds = 0;
 let recordedBlob = null;
 let recordedUrl = null;
-let recStarting = false;
 const MAX_REC_SECONDS = 120;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // サーバー側 ATTACHMENT_LIMITS.audio と同じ
+
+const voiceCapture = VoiceRecordingGate.createVoiceRecordingController({
+  getUserMedia: () => navigator.mediaDevices.getUserMedia({ audio: true }),
+  createRecorder: (stream) => {
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+    return mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  },
+  createBlob: (chunks, type) => new Blob(chunks, { type }),
+  onState: (state) => {
+    if (state === 'recording') {
+      voiceSetMsg('');
+      setVoiceState('recording');
+      startRecTimer();
+      refreshMicPermission();
+    } else if (state === 'review') {
+      stopRecTimer();
+      showReview();
+      refreshMicPermission();
+    } else if (state === 'idle') {
+      stopRecTimer();
+      setVoiceState('idle');
+    }
+  },
+  onBlob: (blob) => { recordedBlob = blob; },
+  onError: (error) => {
+    const name = error && error.name;
+    voiceSetMsg(
+      name === 'NotAllowedError' || name === 'PermissionDeniedError'
+        ? translate('voicePermissionDenied')
+        : (translate('voiceStartFailed') || '録音を開始できませんでした。') + ' ' + (error && error.message ? error.message : '')
+    );
+    refreshMicPermission();
+  },
+});
 
 function voiceSetMsg(text) {
   if (voiceMsgEl) voiceMsgEl.textContent = text || '';
@@ -1334,8 +1364,8 @@ function startRecTimer() {
     recSeconds++;
     const recTimerEl2 = document.getElementById('rec-timer');
     if (recTimerEl2) recTimerEl2.textContent = formatRecTime(recSeconds);
-    if (recSeconds >= MAX_REC_SECONDS && mediaRecorder && mediaRecorder.state === 'recording') {
-      mediaRecorder.stop();
+    if (recSeconds >= MAX_REC_SECONDS && voiceCapture.isRecording) {
+      voiceCapture.stop();
     }
   }, 1000);
 }
@@ -1344,14 +1374,9 @@ function stopRecTimer() {
 }
 
 function discardRecording() {
-  recordedChunks = [];
   if (recordedUrl) { URL.revokeObjectURL(recordedUrl); recordedUrl = null; }
   recordedBlob = null;
   if (voicePreview) voicePreview.removeAttribute('src');
-}
-
-function releaseMic() {
-  if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
 }
 
 function showReview() {
@@ -1371,50 +1396,18 @@ function showReview() {
 }
 
 function voiceRecordingActive() {
-  return !!(mediaRecorder && mediaRecorder.state === 'recording');
+  return voiceCapture.isRecording;
 }
 
 async function startRecording() {
-  if (recStarting || voiceRecordingActive() || mediaStream) return;
+  if (voiceCapture.isActive) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
     voiceSetMsg(translate('voiceUnsupported'));
     return;
   }
-  recStarting = true;
-  voiceSetMsg('');
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    recordedChunks = [];
-    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-    mediaRecorder = mime ? new MediaRecorder(mediaStream, { mimeType: mime }) : new MediaRecorder(mediaStream);
-    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recordedChunks.push(e.data); };
-    mediaRecorder.onstop = () => {
-      releaseMic();
-      stopRecTimer();
-      recStarting = false;
-      const type = mediaRecorder ? mediaRecorder.mimeType : '';
-      recordedBlob = new Blob(recordedChunks, { type: type || 'audio/webm' });
-      mediaRecorder = null;
-      showReview();
-      refreshMicPermission();
-    };
-    mediaRecorder.start();
-    setVoiceState('recording');
-    startRecTimer();
-    refreshMicPermission();
-  } catch (e) {
-    recStarting = false;
-    setVoiceState('idle');
-    stopRecTimer();
-    releaseMic();
-    const name = e && e.name;
-    voiceSetMsg(
-      name === 'NotAllowedError' || name === 'PermissionDeniedError'
-        ? translate('voicePermissionDenied')
-        : (translate('voiceStartFailed') || '録音を開始できませんでした。') + ' ' + (e && e.message ? e.message : '')
-    );
-    refreshMicPermission();
-  }
+  recordedBlob = null;
+  voiceSetMsg(translate('voicePermChecking'));
+  await voiceCapture.start();
 }
 
 function openVoiceModal() {
@@ -1424,6 +1417,9 @@ function openVoiceModal() {
   refreshMicPermission();
   if (voiceRecordingActive()) {
     setVoiceState('recording');
+  } else if (voiceCapture.isPending) {
+    setVoiceState('idle');
+    voiceSetMsg(translate('voicePermChecking'));
   } else if (recordedBlob) {
     showReview();
   } else {
@@ -1433,31 +1429,23 @@ function openVoiceModal() {
 
 // 録音キャンセル: 停止 → マイク解放 → データ破棄 → キャンセル表示
 function cancelRecording() {
-  if (mediaRecorder) {
-    mediaRecorder.onstop = null;
-    try { mediaRecorder.stop(); } catch (_) {}
-    mediaRecorder = null;
-  }
-  recordedChunks = [];
+  const cancelled = voiceCapture.cancel();
   discardRecording();
-  releaseMic();
   stopRecTimer();
-  recStarting = false;
   setVoiceState('idle');
-  voiceSetMsg(translate('voiceCancelled'));
+  if (cancelled) voiceSetMsg(translate('voiceCancelled'));
   refreshMicPermission();
 }
 
 function requestCloseVoiceModal() {
-  if (voiceRecordingActive()) {
-    if (!confirm(translate('voiceCancelConfirm'))) return;
-    cancelRecording();
-  } else if (recordedBlob) {
-    if (!confirm(translate('voiceCloseConfirm'))) return;
-    discardRecording();
-    setVoiceState('idle');
-  }
-  voiceModal.hidden = true;
+  VoiceRecordingGate.requestVoiceModalClose({
+    active: voiceCapture.isActive,
+    hasRecording: !!recordedBlob,
+    confirm: (key) => confirm(translate(key)),
+    cancel: cancelRecording,
+    discard: () => { discardRecording(); setVoiceState('idle'); },
+    close: () => { voiceModal.hidden = true; },
+  });
 }
 
 function recordedToFile() {
@@ -1469,9 +1457,9 @@ function recordedToFile() {
 
 if (btnMic) btnMic.addEventListener('click', openVoiceModal);
 if (btnVoiceStart) btnVoiceStart.addEventListener('click', startRecording);
-if (btnRecStop) btnRecStop.addEventListener('click', () => { if (voiceRecordingActive()) mediaRecorder.stop(); });
+if (btnRecStop) btnRecStop.addEventListener('click', () => { if (voiceRecordingActive()) voiceCapture.stop(); });
 if (btnRecCancel) btnRecCancel.addEventListener('click', () => {
-  if (!voiceRecordingActive()) return;
+  if (!voiceCapture.isActive) return;
   if (!confirm(translate('voiceCancelConfirm'))) return;
   cancelRecording();
 });
