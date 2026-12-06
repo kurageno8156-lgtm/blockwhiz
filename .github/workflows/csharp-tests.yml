@@ -1,0 +1,50 @@
+name: C# Unit Tests
+
+on:
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'tests/release-pagination*'
+      - '.github/workflows/csharp-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'installer/**'
+      - 'tests/release-pagination*'
+      - '.github/workflows/csharp-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-pagination:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile ReleasePagination tests with csc.exe
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "csc.exe not found: $csc" }
+          $out = Join-Path $env:RUNNER_TEMP 'ReleasePaginationTests.exe'
+          & $csc /nologo /target:exe "/out:$out" `
+            /r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll `
+            (Join-Path $env:GITHUB_WORKSPACE 'installer\ReleasePagination.cs') `
+            (Join-Path $env:GITHUB_WORKSPACE 'tests\release-pagination.test.cs')
+          if ($LASTEXITCODE -ne 0) { throw "csc compilation failed (exit $LASTEXITCODE)" }
+          if (-not (Test-Path $out)) { throw "test executable was not produced" }
+          # テストは実行時に Setup.cs / Updater.cs / query-cases JSON を
+          # 実行ファイルと同じディレクトリから読むため、必要ファイルをコピーする。
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'installer\Setup.cs') $env:RUNNER_TEMP
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'installer\Updater.cs') $env:RUNNER_TEMP
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'tests\release-pagination-query-cases.json') $env:RUNNER_TEMP
+
+      - name: Run ReleasePagination tests
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'ReleasePaginationTests.exe'
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "ReleasePagination tests failed (exit $LASTEXITCODE)" }
