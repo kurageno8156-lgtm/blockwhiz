@@ -360,7 +360,7 @@
       },
       {
         title: 'Releases — 最新版ダウンロード',
-        url: 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest',
+        url: 'https://github.com/kurageno8156-lgtm/blockwhiz/releases',
         desc: 'Windows / Linux / macOS 向けの最新インストーラーとポータブル版。'
       },
       {

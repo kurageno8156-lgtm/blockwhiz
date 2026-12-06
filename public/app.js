@@ -267,7 +267,7 @@ async function applyUpdateViaIpc(info, onProgress) {
   // 自動更新非対応モード（macOS未署名DMG / deb / tar.gz / 開発環境）:
   // 正しいアセットのダウンロードページを開いて手動更新へ誘導する。
   if (result && result.manual) {
-    window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+    window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases', '_blank');
     return 'manual';
   }
   if (result && result.cancelled) {
@@ -309,7 +309,7 @@ async function performPlatformUpdate(info, onProgress) {
     return;
   }
   // Linux/macOS/その他: 自OS用アセット（またはリリースページ）をブラウザで開く
-  window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+  window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases', '_blank');
   return 'manual';
 }
 
@@ -354,9 +354,9 @@ async function openManualUpdateDownload() {
     const info = await res.json();
     // Windows では絶対に他OSアセットを開かない（多層防御）
     if (info.platform === 'win32') return;
-    window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+    window.open(info.downloadUrl || info.releaseUrl || 'https://github.com/kurageno8156-lgtm/blockwhiz/releases', '_blank');
   } catch (_) {
-    window.open('https://github.com/kurageno8156-lgtm/blockwhiz/releases/latest', '_blank');
+    window.open('https://github.com/kurageno8156-lgtm/blockwhiz/releases', '_blank');
   }
 }
 
