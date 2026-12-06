@@ -160,14 +160,17 @@ interface MigrationFile { version: number; name: string; sql: string; checksum: 
 function loadMigrationFiles(dir = MIGRATIONS_DIR): MigrationFile[] {
   let names: string[] = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
-  return names.filter((n) => /^\d{3,}_.+\.sql$/.test(n)).sort().map((n) => {
+  return names.filter((n) => /^\d{3,}_.+\.sql$/.test(n)).map((n) => {
     const m = n.match(/^(\d+)_(.+)\.sql$/)!;
-    const sql = fs.readFileSync(path.join(dir, n), 'utf8');
+    // CRLF/CR を LF に正規化してから読み込む。OS による改行コード差で
+    // 同一内容の checksum が変わり、別環境で checksum mismatch になるのを防ぐ。
+    const sql = fs.readFileSync(path.join(dir, n), 'utf8').replace(/\r\n?/g, '\n');
     return {
       version: parseInt(m[1], 10), name: m[2], sql,
       checksum: crypto.createHash('sha256').update(sql).digest('hex'),
     };
-  });
+    // 文字列ソートだと 1000_x が 999_x より先になるため、数値の version でソートする
+  }).sort((a, b) => a.version - b.version);
 }
 
 export async function runMigrations(dir = MIGRATIONS_DIR): Promise<number[]> {

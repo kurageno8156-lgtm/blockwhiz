@@ -173,6 +173,32 @@ await test('graceful shutdown closes server and db cleanly', async () => {
   await assert.rejects(fetch('http://127.0.0.1:18993/ops/health'), 'server should refuse connections after shutdown');
 });
 
+// ---------- 6b. shutdown() は server.close 同期 throw でも完了する ----------
+// F-4 修正の検証: close が例外を投げても shutdown() が reject/hang せず完了すること。
+await test('shutdown completes even if server.close throws synchronously', async () => {
+  process.env.PORT = '18993';
+  process.env.BIND_HOST = '127.0.0.1';
+  process.env.PGLITE_DIR = path.join(root, '.test-data-phaseb-shutdown2');
+  delete process.env.NODE_ENV;
+  delete process.env.REDIS_URL;
+  delete process.env.DATABASE_URL;
+  process.env.GOOGLE_CLIENT_ID = 'test';
+  process.env.GOOGLE_CLIENT_SECRET = 'test';
+  process.env.AUTH_DEV_INSECURE_HTTP = '1';
+  process.env.AUTH_PUBLIC_URL = 'http://127.0.0.1:18993';
+
+  const { start } = await import('../dist/index.js');
+  const running = await start();
+  // server.close を同期 throw するよう差し替え（異常系を再現）
+  const origClose = running.server.close.bind(running.server);
+  running.server.close = () => { throw new Error('simulated close failure'); };
+  // shutdown() が例外を投げず完了すること（reject/hang しない）
+  await running.shutdown('test-close-throw');
+  // 冪等: 2回目の呼び出しも即座に return する
+  await running.shutdown('test-close-throw-2');
+  running.server.close = origClose;
+});
+
 // ---------- 7. セキュリティヘッダー ----------
 await test('security headers present', async () => {
   const env = baseEnv({ PORT: '18996', BIND_HOST: '127.0.0.1' });

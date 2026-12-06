@@ -47,7 +47,17 @@ export async function start(): Promise<RunningServer> {
       // （解除しないと unref 済みタイマーが後で発火し、テスト等の
       //   インプロセス利用で process.exit(1) が遅延実行される）。
       const forceExit = setTimeout(() => { console.error('[craftmate-auth] forced exit after grace period'); process.exit(1); }, 10000).unref();
-      server.close(() => { clearTimeout(forceExit); resolve(); });
+      const done = () => { clearTimeout(forceExit); resolve(); };
+      try {
+        server.close(done);
+      } catch (e) {
+        // server.close が同期 throw した場合でも shutdown を完了させる。
+        // 接続ドレインは諦め、ベストエフォートで残存接続を切断して cleanup へ進む。
+        console.error(`[craftmate-auth] server.close failed: ${(e as Error).message}`);
+        try { (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.(); } catch { /* ignore */ }
+        try { (server as unknown as { closeIdleConnections?: () => void }).closeIdleConnections?.(); } catch { /* ignore */ }
+        done();
+      }
     });
     try { await closeRedis(); } catch { /* ignore */ }
     try { await closeDb(); } catch { /* ignore */ }

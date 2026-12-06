@@ -115,6 +115,30 @@ await test('concurrent runMigrations does not double-apply', async () => {
   assert.equal(rec.c, 1);
 });
 
+// ---------- 7. CRLF/LF の改行差で checksum が変わらない ----------
+await test('checksum is stable across CRLF/LF line endings', async () => {
+  const dir = tmpMigrationsDir({
+    '006_crlf.sql': 'CREATE TABLE mig_crlf (id INT);\r\nINSERT INTO mig_crlf VALUES (1);\r\n',
+  });
+  const applied = await runMigrations(dir);
+  assert.deepEqual(applied, [6]);
+  // 同一内容を LF に書き換えても checksum は一致する（mismatch エラーにならない）
+  fs.writeFileSync(path.join(dir, '006_crlf.sql'), 'CREATE TABLE mig_crlf (id INT);\nINSERT INTO mig_crlf VALUES (1);\n');
+  const again = await runMigrations(dir);
+  assert.deepEqual(again, []);
+});
+
+// ---------- 8. version は数値順に適用される（1000 以降も正しくソート） ----------
+await test('migrations apply in numeric version order (>=1000)', async () => {
+  const dir = tmpMigrationsDir({
+    '1000_late.sql': 'CREATE TABLE mig_late (id INT);',
+    '999_early.sql': 'CREATE TABLE mig_early (id INT);',
+  });
+  const applied = await runMigrations(dir);
+  // 文字列ソートなら [1000, 999] になるが、数値ソートで [999, 1000]
+  assert.deepEqual(applied, [999, 1000]);
+});
+
 await closeDb();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
