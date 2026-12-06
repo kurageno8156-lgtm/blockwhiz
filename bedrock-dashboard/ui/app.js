@@ -16,6 +16,7 @@
       tokenExchangeFailed: 'トークン交換に失敗しました。Client ID / Client Secret を確認してください。',
       tokenVerifyFailed: 'ID トークンの検証に失敗しました。',
       userInfoFailed: 'ユーザー情報の取得に失敗しました。',
+      oauthConfigFailed: '認証プロバイダーの設定が不正です。設定を確認してください。',
       loginFailed: 'ログインに失敗しました。もう一度お試しください。',
     },
     en: {
@@ -26,6 +27,7 @@
       tokenExchangeFailed: 'Token exchange failed. Check the Client ID / Client Secret.',
       tokenVerifyFailed: 'ID token verification failed.',
       userInfoFailed: 'Failed to fetch user information.',
+      oauthConfigFailed: 'Invalid authentication provider configuration. Check the settings.',
       loginFailed: 'Login failed. Please try again.',
     },
   };

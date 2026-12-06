@@ -386,3 +386,14 @@ test('言語設定: /api/settings で lang を保存・取得できる', async (
   const bad = await post(base, '/api/settings', { lang: 'fr' }, { cookie, origin: 'http://127.0.0.1' });
   assert.equal((await bad.json()).config.lang, 'ja');
 });
+
+test('GitHub: OIDC Discovery を呼ばず authorize へ直接リダイレクトする', async (t) => {
+  const { base, gh } = await setupGithub(t, {}, {}, {});
+  const r = await fetch(`${base}/auth/login`, { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  const loc = r.headers.get('location') || '';
+  // GitHub の authorize エンドポイントへ直接遷移（/.well-known/ への要求はない）
+  assert.ok(loc.startsWith(gh.endpoints.authorize), `unexpected redirect: ${loc}`);
+  assert.ok(!gh.state.requests.some(p => p.includes('well-known')),
+    `discovery was called: ${gh.state.requests.join(',')}`);
+});
