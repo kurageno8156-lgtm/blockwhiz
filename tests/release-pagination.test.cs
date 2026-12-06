@@ -193,6 +193,8 @@ internal static class ReleasePaginationTests
             updaterSource.Contains("ReleasePagination.FetchLatestStableReleaseJson"), "Setup and Updater both use the shared release selector");
         Assert(setupSource.Contains("\"kurageno8156-lgtm/blockwhiz\"") &&
             updaterSource.Contains("Repository = \"kurageno8156-lgtm/blockwhiz\""), "Setup and Updater target the same repository");
+        Assert(!updaterSource.Contains("releases/latest") && !setupSource.Contains("releases/latest"),
+            "Setup and Updater never reference releases/latest (it resolves to the newest release of any app)");
         string resolveStart = "private string ResolveLatestAssetUrl(";
         int resolveIndex = setupSource.IndexOf(resolveStart, StringComparison.Ordinal);
         int resolveEnd = setupSource.IndexOf("const string nameMarker", resolveIndex, StringComparison.Ordinal);
