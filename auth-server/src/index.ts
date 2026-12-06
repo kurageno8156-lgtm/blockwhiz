@@ -38,9 +38,12 @@ export async function start(): Promise<RunningServer> {
 
   // Graceful Shutdown
   let shuttingDown = false;
+  let purgeTimer: ReturnType<typeof setInterval> | null = null;
   const shutdown = async (reason = 'shutdown') => {
     if (shuttingDown) return;
     shuttingDown = true;
+    // purge インターバルを先に止める（closeDb 後に発火して失敗ログを出さないように）
+    if (purgeTimer) { clearInterval(purgeTimer); purgeTimer = null; }
     console.log(`[craftmate-auth] ${reason} received, shutting down gracefully`);
     await new Promise<void>((resolve) => {
       // 猶予10秒で強制終了。close が先に完了した場合はタイマーを解除する
@@ -76,7 +79,7 @@ export async function start(): Promise<RunningServer> {
       } catch (e) { console.error('[craftmate-auth] purge failed:', (e as Error).message); }
     };
     void runPurge();
-    setInterval(() => void runPurge(), 24 * 60 * 60 * 1000).unref();
+    purgeTimer = setInterval(() => void runPurge(), 24 * 60 * 60 * 1000).unref();
   }
 
   return { server, shutdown };

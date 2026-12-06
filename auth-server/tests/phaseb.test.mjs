@@ -196,7 +196,46 @@ await test('shutdown completes even if server.close throws synchronously', async
   await running.shutdown('test-close-throw');
   // 冪等: 2回目の呼び出しも即座に return する
   await running.shutdown('test-close-throw-2');
+  // close が throw したためサーバーは listen したまま。後続テストのため実際に閉じる
   running.server.close = origClose;
+  try { running.server.closeAllConnections?.(); } catch { /* ignore */ }
+  await new Promise((resolve) => origClose(() => resolve()));
+});
+
+// ---------- 6c. shutdown() で purge インターバルが停止する ----------
+// purge 用 setInterval（24h）の ID が保持され、shutdown で clearInterval されることを検証。
+await test('shutdown clears the purge interval', async () => {
+  process.env.PORT = '18993';
+  process.env.BIND_HOST = '127.0.0.1';
+  process.env.PGLITE_DIR = path.join(root, '.test-data-phaseb-shutdown3');
+  delete process.env.NODE_ENV;
+  delete process.env.REDIS_URL;
+  delete process.env.DATABASE_URL;
+  process.env.GOOGLE_CLIENT_ID = 'test';
+  process.env.GOOGLE_CLIENT_SECRET = 'test';
+  process.env.AUTH_DEV_INSECURE_HTTP = '1';
+  process.env.AUTH_PUBLIC_URL = 'http://127.0.0.1:18993';
+
+  // start() 中の setInterval をフックし、24h 間隔の purge タイマーを捕捉する
+  const origSetInterval = globalThis.setInterval;
+  const purgeTimers = [];
+  globalThis.setInterval = (fn, ms, ...rest) => {
+    const t = origSetInterval(fn, ms, ...rest);
+    if (ms === 24 * 60 * 60 * 1000) purgeTimers.push(t);
+    return t;
+  };
+  let running;
+  try {
+    const { start } = await import('../dist/index.js');
+    running = await start();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+  }
+  assert.equal(purgeTimers.length, 1, 'expected exactly one purge interval');
+  assert.equal(purgeTimers[0]._destroyed, false);
+  await running.shutdown('test-purge-timer');
+  // shutdown 後は clearInterval 済み → purge は二度と発火しない
+  assert.equal(purgeTimers[0]._destroyed, true);
 });
 
 // ---------- 7. セキュリティヘッダー ----------
