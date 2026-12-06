@@ -148,5 +148,19 @@ test('selectBlockWhizRelease: 数値が同じ表記ゆれタグは序数順で�
   assert.equal(selectBlockWhizRelease(releases).tag_name, 'v1.9.1');
 });
 
+test('selectBlockWhizRelease: bedrock-dashboard / RC / draft / prerelease 混在時に安定版 vX.Y.Z のみを選ぶ', () => {
+  const mixed = [
+    { tag_name: 'bedrock-dashboard-v0.2.0', draft: false, prerelease: false },
+    { tag_name: 'v1.9.3', draft: true, prerelease: false },
+    { tag_name: 'v1.9.2', draft: false, prerelease: true },
+    { tag_name: 'v1.9.2-rc.1', draft: false, prerelease: false },
+    { tag_name: '1.9.2', draft: false, prerelease: false },
+    { tag_name: 'v1.9.1', draft: false, prerelease: false },
+    { tag_name: 'v1.9.0', draft: false, prerelease: false },
+  ];
+  assert.equal(selectBlockWhizRelease(mixed)?.tag_name, 'v1.9.1');
+  assert.equal(selectBlockWhizRelease(mixed.slice(0, 5)), undefined);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
