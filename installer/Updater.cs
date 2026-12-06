@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -310,18 +311,12 @@ namespace CraftMateUpdater
             string installedVersion = Convert.ToString(installedPackage["version"]);
 
             Report(worker, 5, "GitHub Releases を確認しています...");
-            string apiUrl = "https://api.github.com/repos/" + Repository + "/releases/latest";
-            HttpWebRequest apiRequest = (HttpWebRequest)WebRequest.Create(apiUrl);
-            apiRequest.UserAgent = "CraftMate-Updater";
-            apiRequest.Accept = "application/vnd.github+json";
-            apiRequest.Timeout = 30000;
-            apiRequest.ReadWriteTimeout = 30000;
-            string releaseJson;
-            using (HttpWebResponse response = (HttpWebResponse)apiRequest.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (StreamReader reader = new StreamReader(stream)) releaseJson = reader.ReadToEnd();
-
+            string releaseJson = CraftMateRelease.ReleasePagination.FetchLatestStableReleaseJson(
+                Repository, "CraftMate-Updater");
+            if (String.IsNullOrEmpty(releaseJson))
+                throw new InvalidOperationException("BlockWhiz のリリースが見つかりません。手動で最新版を確認してください: https://github.com/" + Repository + "/releases");
             Dictionary<string, object> release = DeserializeObject(releaseJson);
+            if (release == null) throw new InvalidDataException("GitHub のリリース情報を読み取れません。");
             string tag = Convert.ToString(release["tag_name"]);
             Match versionMatch = Regex.Match(tag ?? String.Empty, "^v?(\\d+\\.\\d+\\.\\d+)");
             if (!versionMatch.Success) throw new InvalidDataException("GitHub のリリースタグが不正です: " + tag);
