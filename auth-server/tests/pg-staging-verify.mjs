@@ -1,18 +1,27 @@
 // 実 PostgreSQL（Neon ステージング等）に対する Phase A 検証スクリプト
 //
 // 使い方:
-//   DATABASE_URL="postgres://..." node tests/pg-staging-verify.mjs
+//   DATABASE_URL="postgres://...direct..." node tests/pg-staging-verify.mjs
+//
+// 推奨環境変数:
+//   PG_VERIFY_EXPECTED_HOST  接続先ホスト名の期待値（例: ep-xxx.region.aws.neon.tech）。
+//                            設定時は DATABASE_URL のホスト名と照合し、不一致なら
+//                            接続前に停止する。staging 専用エンドポイントへの
+//                            誤接続（本番 DB 等）を防ぐ安全策。
 //
 // 注意:
 // - DATABASE_URL 未設定時は PGlite にフォールバックせず SKIP して終了する
 //   （このスクリプトの目的は実 PG 検証のため）。
-// - 接続は Direct connection（-pooler を含まないホスト）を推奨。
+// - Direct connection（-pooler を含まないホスト）を必須とする。
 //   advisory lock・トランザクションの検証は pooled でも動くが、
 //   セッション単位の挙動を正確に見るには Direct が確実。
+//   Pooled ホストが指定された場合は接続前にエラー終了する。
 // - DATABASE_SSL=require を推奨（TLS 必須）。証明書検証を無効化しない。
 // - 接続文字列・パスワードは絶対にログに出力しない。
+// - テストで作成した migration 記録・テーブル・テストユーザーは
+//   実行末尾に自動 cleanup する。cleanup に失敗した場合は残存物を報告する。
 //
-// 検証項目（V-1〜V-2, V-10 の自動化分）:
+// 検証項目（V-1〜V-2, V-6, V-10 の自動化分）:
 //   1. PostgreSQL 接続確認
 //   2. schema_migrations テーブル作成・001_initial_schema.sql 適用
 //   3. migration checksum 検証
@@ -21,7 +30,8 @@
 //   6. 失敗する migration のロールバック
 //   7. checksum 不一致の検出
 //   8. アカウント作成・セッション失効・削除 CASCADE
-//   9. closeDb 後のクエリが安全に失敗すること
+//   9. purgeDeletedUsers の動作
+//  10. closeDb 後のクエリが安全に失敗すること
 //
 // API レベルの検証（V-3〜V-6: 登録/ログイン/refresh/削除の HTTP フロー）は
 // サーバー起動が必要なため本スクリプトの対象外。docs/AUTH_SERVER_STAGING.md 参照。
@@ -40,6 +50,37 @@ if (!process.env.DATABASE_URL) {
   console.log('SKIP: DATABASE_URL is not set. This script requires a real PostgreSQL connection.');
   console.log('      See docs/AUTH_SERVER_STAGING.md for setup.');
   process.exit(0);
+}
+
+// ---------- 接続先の安全確認（接続前に実施） ----------
+// DATABASE_URL をパースしてホスト名を検証する。接続文字列自体は出力しない。
+let dbUrl;
+try {
+  dbUrl = new URL(process.env.DATABASE_URL);
+} catch {
+  console.error('FAIL: DATABASE_URL is not a valid URL. Refusing to connect.');
+  process.exit(1);
+}
+const dbHost = dbUrl.hostname;
+const safeHost = `${dbHost}:${dbUrl.port || 5432}${dbUrl.pathname}`;
+
+// Pooled ホスト（-pooler を含む）は検証スクリプトでは使用禁止。
+// advisory lock・トランザクションの正確な検証には Direct 接続が必要。
+if (dbHost.includes('-pooler')) {
+  console.error(`FAIL: DATABASE_URL points to a POOLED host (${dbHost}).`);
+  console.error('      pg-staging-verify.mjs requires a DIRECT connection (host without "-pooler").');
+  process.exit(1);
+}
+
+// 期待ホストが指定されている場合は照合。不一致なら接続せず停止する。
+// staging 専用エンドポイントへの誤接続防止が目的。
+const expectedHost = process.env.PG_VERIFY_EXPECTED_HOST;
+if (expectedHost && dbHost !== expectedHost) {
+  console.error('FAIL: DATABASE_URL host does not match PG_VERIFY_EXPECTED_HOST.');
+  console.error(`      url host:     ${dbHost}`);
+  console.error(`      expected:     ${expectedHost}`);
+  console.error('      Refusing to connect. Check you are targeting the staging branch endpoint.');
+  process.exit(1);
 }
 
 // config はモジュール評価時に env を読む。DATABASE_URL 以外の必須値をダミーで補う。
@@ -62,6 +103,14 @@ async function test(name, fn) {
   catch (e) { failed++; process.stdout.write(`FAIL  ${name}: ${e.message}\n`); }
 }
 
+// ---------- テストで作成するアーティファクトの追跡 ----------
+// 実行末尾に自動 cleanup するため、作成したものを記録する。
+const artifacts = {
+  migrationVersions: new Set(),  // schema_migrations に記録された検証用 version
+  tables: new Set(),             // 検証用に CREATE したテーブル
+  testUserEmail: 'pg-verify@example.com',
+};
+
 function tmpMigrationsDir(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-mig-'));
   for (const [name, sql] of Object.entries(files)) {
@@ -70,17 +119,65 @@ function tmpMigrationsDir(files) {
   return dir;
 }
 
-// 接続文字列は決して出力しない。ホスト名のみ表示する。
-function safeHost() {
+// ---------- cleanup ----------
+// テスト用 migration 記録・テーブル・テストユーザーを削除し、
+// 残存物があれば報告する。DB が既に close 済みの場合はスキップする。
+async function cleanupArtifacts() {
+  const problems = [];
+  const versions = [...artifacts.migrationVersions];
+  const tables = [...artifacts.tables];
+
   try {
-    const u = new URL(process.env.DATABASE_URL);
-    return `${u.hostname}:${u.port || 5432}${u.pathname}`;
-  } catch { return '(unparseable DATABASE_URL)'; }
+    if (versions.length) {
+      await query(`DELETE FROM schema_migrations WHERE version = ANY($1::int[])`, [versions]);
+    }
+    for (const t of tables) {
+      await query(`DROP TABLE IF EXISTS "${t}"`);
+    }
+    // テストユーザーが途中失敗で残った場合に備えて削除（sessions 等は CASCADE）
+    await query(`DELETE FROM users WHERE email = $1`, [artifacts.testUserEmail]);
+  } catch (e) {
+    problems.push(`cleanup query failed: ${e.message}`);
+  }
+
+  // 残存物を検査して報告する（検査自体の失敗も報告）
+  try {
+    const leftoverMigs = await query(
+      `SELECT version, name FROM schema_migrations WHERE version >= 900 ORDER BY version`);
+    if (leftoverMigs.length) {
+      problems.push(`schema_migrations rows remain: ${leftoverMigs.map((r) => `${r.version}(${r.name})`).join(', ')}`);
+    }
+    const leftoverTables = await query(
+      `SELECT table_name FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name LIKE 'pg\\_%'`);
+    if (leftoverTables.length) {
+      problems.push(`test tables remain: ${leftoverTables.map((r) => r.table_name).join(', ')}`);
+    }
+    const leftoverUser = await queryOne(
+      `SELECT id FROM users WHERE email = $1`, [artifacts.testUserEmail]);
+    if (leftoverUser) {
+      problems.push(`test user remains: ${artifacts.testUserEmail}`);
+    }
+  } catch (e) {
+    problems.push(`leftover check failed: ${e.message}`);
+  }
+
+  if (problems.length) {
+    console.log('  !!  cleanup issues:');
+    for (const p of problems) console.log(`      - ${p}`);
+    console.log('      Manual cleanup may be required on the staging DB (Direct connection).');
+    failed++;
+  } else {
+    console.log('  ok  cleanup: test artifacts removed');
+    passed++;
+  }
+  return problems.length === 0;
 }
 
 console.log(`== PG staging verification ==`);
-console.log(`  target: ${safeHost()}`);
+console.log(`  target: ${safeHost}`);
 console.log(`  ssl: ${process.env.DATABASE_SSL}`);
+if (expectedHost) console.log(`  expected host: ${expectedHost} (matched)`);
 
 // ---------- 0. initDb（接続 + migration 適用） ----------
 await test('initDb connects to PostgreSQL and applies migrations', async () => {
@@ -109,6 +206,8 @@ await test('concurrent runMigrations does not double-apply (advisory lock)', asy
   const dir = tmpMigrationsDir({
     '900_lock_test.sql': `CREATE TABLE IF NOT EXISTS pg_lock_test (id INT PRIMARY KEY);`,
   });
+  artifacts.migrationVersions.add(900);
+  artifacts.tables.add('pg_lock_test');
   const results = await Promise.allSettled([runMigrations(dir), runMigrations(dir)]);
   const ok = results.filter((r) => r.status === 'fulfilled');
   assert.ok(ok.length >= 1, 'at least one run should succeed');
@@ -127,6 +226,9 @@ await test('failing migration rolls back completely on real PG', async () => {
   const dir = tmpMigrationsDir({
     '901_bad.sql': `CREATE TABLE pg_should_not_exist (id INT);\nTHIS IS NOT VALID SQL;\n`,
   });
+  // ロールバックされるため schema_migrations に記録されず、テーブルも残らない。
+  // 念のため残存物として追跡だけしておく（cleanup で DROP IF EXISTS）。
+  artifacts.tables.add('pg_should_not_exist');
   await assert.rejects(() => runMigrations(dir), /syntax error|unexpected/i);
   const tbl = await queryOne(`SELECT 1 FROM information_schema.tables WHERE table_name='pg_should_not_exist'`);
   assert.equal(tbl, null);
@@ -139,6 +241,8 @@ await test('checksum mismatch on applied migration is detected', async () => {
   const dir = tmpMigrationsDir({ '902_cksum.sql': `CREATE TABLE pg_cksum (id INT);` });
   const applied = await runMigrations(dir);
   assert.deepEqual(applied, [902]);
+  artifacts.migrationVersions.add(902);
+  artifacts.tables.add('pg_cksum');
   fs.writeFileSync(path.join(dir, '902_cksum.sql'), `CREATE TABLE pg_cksum2 (id INT);`);
   await assert.rejects(() => runMigrations(dir), /checksum mismatch/i);
 });
@@ -174,7 +278,13 @@ await test('purgeDeletedUsers runs without error', async () => {
   assert.ok(Number.isInteger(n));
 });
 
-// ---------- 8. closeDb 後のクエリが安全に失敗 ----------
+// ---------- 8. テストアーティファクトの自動 cleanup ----------
+// 失敗したテストがあっても実行する（test() は例外を投げないためここに必ず到達する）。
+// DB が close 済み等で cleanup できない場合は残存物を報告する。
+await cleanupArtifacts();
+
+// ---------- 9. closeDb 後のクエリが安全に失敗 ----------
+// cleanup 完了後に実行する（cleanup は DB オープン状態を前提とするため）。
 await test('query after closeDb fails safely', async () => {
   await closeDb();
   await assert.rejects(() => query(`SELECT 1`), /not initialized|closed|terminat|connect/i);

@@ -31,9 +31,80 @@
 
 `.env.example` の「Neon ステージング接続の注意」セクションに詳細あり。
 
+### 2.1 接続先の安全確認
+
+- **検証スクリプト（`pg-staging-verify.mjs`）は Direct 接続を必須とする**。`-pooler` を含むホストが指定された場合は接続前にエラー終了する
+- `PG_VERIFY_EXPECTED_HOST` に staging ブランチのエンドポイントのホスト名を設定すると、`DATABASE_URL` のホスト名と照合し、不一致なら**接続前に停止**する。本番 DB や別ブランチへの誤接続を防ぐ安全策
+- アプリ起動用の `DATABASE_URL`（Pooled）と検証用の接続文字列（Direct）は**別々に管理**し、混同しない
+
 ---
 
-## 3. 環境変数の設定
+## 3. Neon `staging` ブランチの作成・運用
+
+> 対象プロジェクト: `billowing-hat-27044792`（保護者が作成済み）
+> デフォルトブランチ（本番想定）: `制作`
+
+### 3.1 ブランチ構成の前提
+
+- Neon のブランチは **copy-on-write**。子ブランチ作成時点の親データをコピーした独立 DB になる
+- **子ブランチへの書き込みは親ブランチに伝播しない**（親→子の反映は明示的な merge/reset のみ）。この構造により staging での検証が本番データを変更しないことが保証される
+- **各ブランチは独自の compute エンドポイント（`ep-xxx`）を持ち、接続文字列のホスト名が異なる**。これを `PG_VERIFY_EXPECTED_HOST` で照合に使う
+
+### 3.2 作成前の必須確認（保護者作業）
+
+**`staging` ブランチを作成する前に、親ブランチ `制作` が空であることを確認する。**
+
+- Neon ブランチは作成時点の親データを**そのまま複製**する。`制作` に実ユーザーのデータ・個人情報がある場合、staging にも複製されてしまう
+- 確認方法: Neon Console → Project `billowing-hat-27044792` → Branches → `制作` を選択 → Tables / SQL Editor で `users` 等のテーブルにデータがないことを確認
+- **親ブランチにデータがある場合は、保護者に確認を取り、対応方針を決めてから進める**
+
+### 3.3 `staging` ブランチの作成手順
+
+親ブランチが空であることを確認した後:
+
+1. Neon Console → Project `billowing-hat-27044792` → **Branches** → **Create branch**
+2. Name: `staging`、Parent branch: `制作` を選択して作成
+3. 作成された `staging` ブランチを選択 → **Connect** で接続文字列を取得:
+   - **Pooled**（`-pooler` ホスト）→ アプリ実行時の `DATABASE_URL` 用
+   - **Direct**（`-pooler` なしホスト）→ `pg-staging-verify.mjs`・psql・管理作業用
+4. staging ブランチのエンドポイントのホスト名（`ep-xxx.region.aws.neon.tech`）を `PG_VERIFY_EXPECTED_HOST` として記録する（接続文字列のパスワード部分は記録しない）
+
+CLI で作成する場合（`neonctl` 認証済みが前提）:
+
+```powershell
+neonctl branches create --name staging --project-id billowing-hat-27044792
+```
+
+### 3.4 スキーマ初期化について（重要）
+
+- `DROP SCHEMA public CASCADE` 等の破壊的操作は**標準手順にしない**
+- auth-server は起動時に `runMigrations()` が `migrations/001_initial_schema.sql` を適用するため、**空の DB に対してはスキーマを事前作成する必要はない**
+- 何らかの理由でスキーマ削除が必要になった場合:
+  1. Neon Console で**対象ブランチが `staging` であることを必ず目視確認**する（`制作` を誤って選択しないこと）
+  2. 保護者の明示的な確認・承認を得る
+  3. Direct 接続で実行し、実行後に対象ブランチ名を再確認する
+
+### 3.5 staging 用環境変数（PowerShell 例）
+
+`.env` に書く代わりにセッション限定で設定する例。**接続文字列はチャット・Git・ログに出力しない**:
+
+```powershell
+# 検証スクリプト用（Direct 接続）
+$env:DATABASE_URL = "postgres://user:pass@ep-<staging>-xxx.<region>.aws.neon.tech/dbname?sslmode=require"
+$env:DATABASE_SSL = "require"
+$env:PG_VERIFY_EXPECTED_HOST = "ep-<staging>-xxx.<region>.aws.neon.tech"   # staging のホスト名のみ（パスワードなし）
+
+# 実行
+cd auth-server
+npm run build
+node tests/pg-staging-verify.mjs
+```
+
+アプリ起動用（Pooled）は別途 `.env` に設定する（§4 参照）。検証スクリプトには **Pooled の `DATABASE_URL` を渡さない**（`-pooler` ホストはスクリプトが拒否する）。
+
+---
+
+## 4. 環境変数の設定
 
 `.env.example` をコピーして `.env` を作成し、以下を設定:
 
@@ -69,7 +140,7 @@ ACCOUNT_PURGE_DAYS=30
 
 ---
 
-## 4. 起動・停止手順
+## 5. 起動・停止手順
 
 ### 起動
 
@@ -105,14 +176,17 @@ kill -TERM <pid>
 
 ---
 
-## 5. 検証手順（Phase A V-1〜V-11）
+## 6. 検証手順（Phase A V-1〜V-11）
 
-### 5.1 自動検証（DB レベル）
+### 6.1 自動検証（DB レベル）
 
 `tests/pg-staging-verify.mjs` で以下を自動検証:
 
-```bash
-DATABASE_URL="postgres://...direct..." DATABASE_SSL=require node tests/pg-staging-verify.mjs
+```powershell
+$env:DATABASE_URL = "postgres://...direct..."
+$env:DATABASE_SSL = "require"
+$env:PG_VERIFY_EXPECTED_HOST = "ep-<staging>-xxx.<region>.aws.neon.tech"
+node tests/pg-staging-verify.mjs
 ```
 
 | 検証項目 | 対応 V |
@@ -127,10 +201,17 @@ DATABASE_URL="postgres://...direct..." DATABASE_SSL=require node tests/pg-stagin
 | アカウント作成・セッション失効・削除 CASCADE | V-6 |
 | `purgeDeletedUsers` 動作 | V-6 |
 | `closeDb` 後のクエリが安全に失敗 | V-10 |
+| テストアーティファクトの自動 cleanup | — |
 
-**注意**: 検証スクリプトは **Direct 接続** を推奨（advisory lock・トランザクションの正確な検証のため）。`DATABASE_URL` には `-pooler` を含まないホストを指定。
+**安全機構**:
+- **Direct 接続を必須化**: `-pooler` を含むホストは接続前にエラー終了
+- **`PG_VERIFY_EXPECTED_HOST` 照合**: 設定時は `DATABASE_URL` のホスト名と一致しない場合に接続前に停止。staging 専用エンドポイントへの誤接続を防止
+- **自動 cleanup**: 検証で作成した `schema_migrations` の検証用 version（900/902）・テストテーブル（`pg_lock_test` 等）・テストユーザーを実行末尾に自動削除。cleanup 失敗・残存物がある場合は `!! cleanup issues:` として報告し exit code 1
+- 接続文字列はホスト名のみ表示（パスワード非出力）
 
-### 5.2 API レベル検証（手動・V-3〜V-6）
+**注意**: 検証スクリプトは **Direct 接続** を使用する。`DATABASE_URL` には `-pooler` を含まないホストを指定。
+
+### 6.2 API レベル検証（手動・V-3〜V-6）
 
 サーバー起動後、以下を手動または既存テストで検証:
 
@@ -146,7 +227,7 @@ DATABASE_URL="postgres://...direct..." DATABASE_SSL=require node tests/pg-stagin
 | V-10 | DB フェイルオーバー | Neon のブランチ切替または一時的な接続遮断→復旧 |
 | V-11 | バックアップ/リストア | Neon のブランチ機能または `pg_dump`→別環境リストア |
 
-### 5.3 既存テストの実 PG 実行
+### 6.3 既存テストの実 PG 実行
 
 `tests/auth.test.mjs` 等は `DATABASE_URL` 未設定時は PGlite を使う。実 PG で実行するには:
 
@@ -158,7 +239,7 @@ DATABASE_URL="postgres://...pooler..." DATABASE_SSL=require npm test
 
 ---
 
-## 6. セキュリティチェックリスト
+## 7. セキュリティチェックリスト
 
 | 項目 | 確認方法 |
 |---|---|
@@ -171,7 +252,7 @@ DATABASE_URL="postgres://...pooler..." DATABASE_SSL=require npm test
 
 ---
 
-## 7. トラブルシューティング
+## 8. トラブルシューティング
 
 | 症状 | 原因 | 対処 |
 |---|---|---|
@@ -180,10 +261,14 @@ DATABASE_URL="postgres://...pooler..." DATABASE_SSL=require npm test
 | `certificate verify failed` | `DATABASE_SSL=require` で証明書検証失敗 | Neon の CA 証明書を信頼。`sslmode=require` を URL に追加 |
 | `schema_migrations` が空 | `initDb` が `runMigrations` を呼んでいない | `dist/db.js` が最新か確認（`npm run build`） |
 | `migration checksum mismatch` | ファイルの改行コードが変わった | `runMigrations` は LF 正規化済み。ファイルを LF で保存 |
+| `FAIL: DATABASE_URL points to a POOLED host` | 検証スクリプトに `-pooler` ホストを指定した | Direct 接続文字列（`-pooler` なし）を使用 |
+| `FAIL: DATABASE_URL host does not match PG_VERIFY_EXPECTED_HOST` | 接続先が期待する staging エンドポイントと異なる | `PG_VERIFY_EXPECTED_HOST` と `DATABASE_URL` のホスト名を確認。staging ブランチの Connect 画面で接続文字列を取り直す |
+| `!! cleanup issues:` / `leftover` | 検証用テーブル・migration 記録・テストユーザーが残存 | 出力された残存物を確認し、Direct 接続で手動削除（対象ブランチを Console で確認してから実行） |
+| staging ブランチに `制作` のデータが複製された | Neon ブランチは作成時点の親データをコピーする | §3.2 の確認手順を実施。削除が必要なら §3.4 の手順（対象ブランチ確認＋保護者承認）に従う |
 
 ---
 
-## 8. Phase A 完了条件
+## 9. Phase A 完了条件
 
 以下が全て完了したら Phase A 完了:
 
@@ -194,7 +279,7 @@ DATABASE_URL="postgres://...pooler..." DATABASE_SSL=require npm test
 
 ---
 
-## 9. 関連ドキュメント
+## 10. 関連ドキュメント
 
 - `docs/CLOUD_PHASE_A_READINESS.md` — Phase A readiness・検証項目 V-1〜V-11
 - `docs/CLOUD_MIGRATION_PLAN.md` — マイグレーション設計
