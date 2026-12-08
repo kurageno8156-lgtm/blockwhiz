@@ -34,7 +34,7 @@
 ### 2.1 接続先の安全確認
 
 - **検証スクリプト（`pg-staging-verify.mjs`）は Direct 接続を必須とする**。`-pooler` を含むホストが指定された場合は接続前にエラー終了する
-- `PG_VERIFY_EXPECTED_HOST` に staging ブランチのエンドポイントのホスト名を設定すると、`DATABASE_URL` のホスト名と照合し、不一致なら**接続前に停止**する。本番 DB や別ブランチへの誤接続を防ぐ安全策
+- `PG_VERIFY_EXPECTED_HOST` は**必須**。staging ブランチの Direct エンドポイントのホスト名を設定し、`DATABASE_URL` のホスト名と**完全一致**させる。**未設定・空・不一致・`-pooler` ホストの場合は接続せず停止**する。本番 DB や別ブランチへの誤接続を防ぐ安全策
 - アプリ起動用の `DATABASE_URL`（Pooled）と検証用の接続文字列（Direct）は**別々に管理**し、混同しない
 
 ---
@@ -205,7 +205,7 @@ node tests/pg-staging-verify.mjs
 
 **安全機構**:
 - **Direct 接続を必須化**: `-pooler` を含むホストは接続前にエラー終了
-- **`PG_VERIFY_EXPECTED_HOST` 照合**: 設定時は `DATABASE_URL` のホスト名と一致しない場合に接続前に停止。staging 専用エンドポイントへの誤接続を防止
+- **`PG_VERIFY_EXPECTED_HOST` 照合（必須）**: 未設定・空・`DATABASE_URL` のホスト名と不一致・`-pooler` ホストの場合は接続前に停止。staging 専用エンドポイントへの誤接続を防止（ホスト名比較は大文字小文字を区別しない）
 - **自動 cleanup**: 検証で作成した `schema_migrations` の検証用 version（900/902）・テストテーブル（`pg_lock_test` 等）・テストユーザーを実行末尾に自動削除。cleanup 失敗・残存物がある場合は `!! cleanup issues:` として報告し exit code 1
 - 接続文字列はホスト名のみ表示（パスワード非出力）
 
@@ -262,6 +262,7 @@ DATABASE_URL="postgres://...pooler..." DATABASE_SSL=require npm test
 | `schema_migrations` が空 | `initDb` が `runMigrations` を呼んでいない | `dist/db.js` が最新か確認（`npm run build`） |
 | `migration checksum mismatch` | ファイルの改行コードが変わった | `runMigrations` は LF 正規化済み。ファイルを LF で保存 |
 | `FAIL: DATABASE_URL points to a POOLED host` | 検証スクリプトに `-pooler` ホストを指定した | Direct 接続文字列（`-pooler` なし）を使用 |
+| `FAIL: PG_VERIFY_EXPECTED_HOST is not set` | 期待ホスト未設定（必須項目） | staging ブランチの Direct エンドポイントのホスト名を `PG_VERIFY_EXPECTED_HOST` に設定 |
 | `FAIL: DATABASE_URL host does not match PG_VERIFY_EXPECTED_HOST` | 接続先が期待する staging エンドポイントと異なる | `PG_VERIFY_EXPECTED_HOST` と `DATABASE_URL` のホスト名を確認。staging ブランチの Connect 画面で接続文字列を取り直す |
 | `!! cleanup issues:` / `leftover` | 検証用テーブル・migration 記録・テストユーザーが残存 | 出力された残存物を確認し、Direct 接続で手動削除（対象ブランチを Console で確認してから実行） |
 | staging ブランチに `制作` のデータが複製された | Neon ブランチは作成時点の親データをコピーする | §3.2 の確認手順を実施。削除が必要なら §3.4 の手順（対象ブランチ確認＋保護者承認）に従う |

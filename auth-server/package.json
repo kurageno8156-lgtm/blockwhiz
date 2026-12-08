@@ -11,7 +11,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "npm run build && node tests/auth.test.mjs && node tests/phaseb.test.mjs && node tests/render-ip.test.mjs && node tests/resend.test.mjs && node tests/migrations.test.mjs"
+    "test": "npm run build && node tests/auth.test.mjs && node tests/phaseb.test.mjs && node tests/render-ip.test.mjs && node tests/resend.test.mjs && node tests/migrations.test.mjs && node tests/pg-staging-verify-guards.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",

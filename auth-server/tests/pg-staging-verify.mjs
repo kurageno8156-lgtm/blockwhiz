@@ -4,10 +4,13 @@
 //   DATABASE_URL="postgres://...direct..." node tests/pg-staging-verify.mjs
 //
 // 推奨環境変数:
-//   PG_VERIFY_EXPECTED_HOST  接続先ホスト名の期待値（例: ep-xxx.region.aws.neon.tech）。
-//                            設定時は DATABASE_URL のホスト名と照合し、不一致なら
-//                            接続前に停止する。staging 専用エンドポイントへの
-//                            誤接続（本番 DB 等）を防ぐ安全策。
+//   PG_VERIFY_EXPECTED_HOST  【必須】接続先ホスト名の期待値
+//                            （例: ep-xxx.region.aws.neon.tech）。
+//                            DATABASE_URL のホスト名と照合し、未設定・
+//                            不一致なら接続前に停止する。staging 専用
+//                            エンドポイントへの誤接続（本番 DB 等）を防ぐ
+//                            安全策。Direct エンドポイントのホスト名のみを
+//                            設定し、ポートやパスワードは含めない。
 //
 // 注意:
 // - DATABASE_URL 未設定時は PGlite にフォールバックせず SKIP して終了する
@@ -72,10 +75,17 @@ if (dbHost.includes('-pooler')) {
   process.exit(1);
 }
 
-// 期待ホストが指定されている場合は照合。不一致なら接続せず停止する。
+// 期待ホストは必須。未設定・空の場合は接続せず停止する（fail-closed）。
 // staging 専用エンドポイントへの誤接続防止が目的。
-const expectedHost = process.env.PG_VERIFY_EXPECTED_HOST;
-if (expectedHost && dbHost !== expectedHost) {
+const expectedHost = (process.env.PG_VERIFY_EXPECTED_HOST || '').trim();
+if (!expectedHost) {
+  console.error('FAIL: PG_VERIFY_EXPECTED_HOST is not set.');
+  console.error('      This script requires the expected staging host name');
+  console.error('      (Direct endpoint hostname only, e.g. ep-xxx.region.aws.neon.tech).');
+  process.exit(1);
+}
+// ホスト名比較は case-insensitive（URL パーサーはホスト名を小文字化するため）。
+if (dbHost.toLowerCase() !== expectedHost.toLowerCase()) {
   console.error('FAIL: DATABASE_URL host does not match PG_VERIFY_EXPECTED_HOST.');
   console.error(`      url host:     ${dbHost}`);
   console.error(`      expected:     ${expectedHost}`);
@@ -177,7 +187,7 @@ async function cleanupArtifacts() {
 console.log(`== PG staging verification ==`);
 console.log(`  target: ${safeHost}`);
 console.log(`  ssl: ${process.env.DATABASE_SSL}`);
-if (expectedHost) console.log(`  expected host: ${expectedHost} (matched)`);
+console.log(`  expected host: ${expectedHost} (matched)`);
 
 // ---------- 0. initDb（接続 + migration 適用） ----------
 await test('initDb connects to PostgreSQL and applies migrations', async () => {
