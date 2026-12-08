@@ -199,9 +199,10 @@ node tests/pg-staging-verify.mjs
 | 失敗する migration のロールバック | V-2 |
 | checksum 不一致の検出 | V-2 |
 | アカウント作成・セッション失効・削除 CASCADE | V-6 |
-| `purgeDeletedUsers` 動作 | V-6 |
 | `closeDb` 後のクエリが安全に失敗 | V-10 |
 | テストアーティファクトの自動 cleanup | — |
+
+**`purgeDeletedUsers` について**: 検証スクリプトは **`purgeDeletedUsers` を呼び出さない**。staging ブランチに本番由来のデータが複製されている場合、論理削除済みユーザーを物理削除してしまうリスクがあるため、既存データの物理削除を防ぐ目的で意図的に除外している。purge の動作検証は API レベル（§6.2 V-6）で `ACCOUNT_PURGE_DAYS` を制御して行う。
 
 **安全機構**:
 - **Direct 接続を必須化**: `-pooler` を含むホストは接続前にエラー終了

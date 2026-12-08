@@ -33,8 +33,10 @@
 //   6. 失敗する migration のロールバック
 //   7. checksum 不一致の検出
 //   8. アカウント作成・セッション失効・削除 CASCADE
-//   9. purgeDeletedUsers の動作
-//  10. closeDb 後のクエリが安全に失敗すること
+//   9. closeDb 後のクエリが安全に失敗すること
+//
+// 注意: purgeDeletedUsers は既存データを物理削除し得るため本スクリプトでは
+// 呼び出さない（staging に本番由来データがある場合の誤削除を防ぐ）。
 //
 // API レベルの検証（V-3〜V-6: 登録/ログイン/refresh/削除の HTTP フロー）は
 // サーバー起動が必要なため本スクリプトの対象外。docs/AUTH_SERVER_STAGING.md 参照。
@@ -104,7 +106,7 @@ process.env.AUTH_PUBLIC_URL = process.env.AUTH_PUBLIC_URL || 'http://127.0.0.1:1
 process.env.DATABASE_SSL = process.env.DATABASE_SSL || 'require';
 delete process.env.PGLITE_DIR;
 
-const { initDb, closeDb, query, queryOne, runMigrations, purgeDeletedUsers } = await import('../dist/db.js');
+const { initDb, closeDb, query, queryOne, runMigrations } = await import('../dist/db.js');
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -282,18 +284,12 @@ await test('user create / session revoke / delete cascade', async () => {
   assert.equal(remaining.c, 0);
 });
 
-// ---------- 7. purgeDeletedUsers が動作する ----------
-await test('purgeDeletedUsers runs without error', async () => {
-  const n = await purgeDeletedUsers(30);
-  assert.ok(Number.isInteger(n));
-});
-
-// ---------- 8. テストアーティファクトの自動 cleanup ----------
+// ---------- 7. テストアーティファクトの自動 cleanup ----------
 // 失敗したテストがあっても実行する（test() は例外を投げないためここに必ず到達する）。
 // DB が close 済み等で cleanup できない場合は残存物を報告する。
 await cleanupArtifacts();
 
-// ---------- 9. closeDb 後のクエリが安全に失敗 ----------
+// ---------- 8. closeDb 後のクエリが安全に失敗 ----------
 // cleanup 完了後に実行する（cleanup は DB オープン状態を前提とするため）。
 await test('query after closeDb fails safely', async () => {
   await closeDb();

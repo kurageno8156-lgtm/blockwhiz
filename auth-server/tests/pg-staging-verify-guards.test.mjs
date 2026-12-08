@@ -7,6 +7,7 @@
 // （dist/db.js が必要なため npm run build 後に実行。npm test に含まれる）
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +109,19 @@ test('host comparison is case-insensitive', () => {
     DATABASE_SSL: 'require',
   });
   assert.ok(r.stdout.includes('== PG staging verification =='), 'case-insensitive match must pass guards');
+});
+
+test('verify script never imports or calls purgeDeletedUsers', () => {
+  // purgeDeletedUsers は既存データを物理削除し得るため、検証スクリプトでは
+  // 呼び出してはならない（staging に本番由来データがある場合の誤削除防止）。
+  const src = fs.readFileSync(script, 'utf8');
+  // 呼び出し（purgeDeletedUsers(...)）が存在しないこと
+  assert.ok(!/purgeDeletedUsers\s*\(/.test(src),
+    'pg-staging-verify.mjs must not call purgeDeletedUsers');
+  // dist/db.js からの import に含まれないこと
+  const importLine = src.split('\n').find((l) => l.includes("../dist/db.js"));
+  assert.ok(importLine && !importLine.includes('purgeDeletedUsers'),
+    'purgeDeletedUsers must not be imported from dist/db.js');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
