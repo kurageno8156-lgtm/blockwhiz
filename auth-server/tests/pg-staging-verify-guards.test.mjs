@@ -28,6 +28,9 @@ function runScript(env) {
   delete clean.PG_VERIFY_EXPECTED_HOST;
   delete clean.PGLITE_DIR;
   Object.assign(clean, env);
+  // ambient の NODE_ENV=production が config の必須要件（JWT 鍵等）を
+  // 誘発してガード通過系テストを不安定にしないよう、明示的に test にする。
+  clean.NODE_ENV = 'test';
   return spawnSync(process.execPath, [script], {
     env: clean, encoding: 'utf8', timeout: 60000,
   });
@@ -92,7 +95,9 @@ test('passes pre-connect checks when host matches (then fails to connect)', () =
   });
   assert.ok(r.stdout.includes('== PG staging verification =='), 'guards must pass to reach this header');
   assert.ok(r.stdout.includes('expected host: 127.0.0.1 (matched)'));
-  assert.notEqual(r.status, null);
+  // 127.0.0.1:1 は接続拒否のため DB 検証は全て失敗し exit 1 になる。
+  // status が null（signal/timeout）や 0 でないことを明示的に確認する。
+  assert.equal(r.status, 1, `expected exit 1 (DB unreachable), got status=${r.status}`);
 });
 
 test('host comparison is case-insensitive', () => {
