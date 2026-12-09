@@ -121,8 +121,9 @@ DATABASE_URL=postgres://user:pass@ep-xxx-pooler.region.aws.neon.tech/dbname?sslm
 DATABASE_SSL=require
 
 # JWT 鍵（ステージング専用・本番と別）
-AUTH_JWT_PRIVATE_KEY_PEM="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
-AUTH_JWT_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
+# PEM armor 形式の鍵を設定（例: openssl genpkey / crypto.generateKeyPairSync('ed25519')）。実値はコミットしない
+AUTH_JWT_PRIVATE_KEY_PEM=
+AUTH_JWT_PUBLIC_KEY_PEM=
 AUTH_JWT_KID=key-1
 
 # メール（ステージングは mock で可）
